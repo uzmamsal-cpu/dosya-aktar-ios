@@ -1,0 +1,8 @@
+veri/
+__pycache__/
+ios/DosyaAktar.xcodeproj/
+ios/DosyaAktar/Info.plist
+build/
+iphone/
+rapor/
+.ipa-sifre

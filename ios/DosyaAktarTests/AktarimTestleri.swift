@@ -1,0 +1,545 @@
+import AVFoundation
+import Photos
+import UIKit
+import XCTest
+@testable import DosyaAktar
+
+/// Bulutta sanal iPhone'da, Mac'teki deneme sunucusuna (aynı aktar.py) karşı koşar. araclar/sanal-deneme.sh hazırlar.
+final class AktarimTestleri: XCTestCase {
+    let klasor = "/tmp/dosya-aktar-deneme"
+    static let boyut = 5_000_123
+
+    /// Deneme sunucusundaki rastgele.bin ile aynı içerik (araclar/deneme_sunucu.py aynı formülle yazar).
+    static func ornek(_ n: Int) -> Data { Data((0..<n).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ ($0 >> 8)) }) }
+
+    override func setUp() async throws {
+        try await Sunucu.shared.giris(pin: "2468")
+    }
+
+    func bitmesini(_ a: Aktarim, _ adet: Int, sure: TimeInterval = 180) async throws -> [Satir] {
+        let son = Date().addingTimeInterval(sure)
+        while Date() < son {
+            let s = await MainActor.run { a.satirlar }
+            if s.count >= adet && s.allSatisfy(\.bitti) { return s }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        let s = await MainActor.run { a.satirlar }
+        XCTFail("Zaman aşımı: \(s.map { "\($0.ad): \($0.yazi)" })")
+        return s
+    }
+
+    var belgeler: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+
+    func testYanlisPinGirmez() async throws {
+        do {
+            try await Sunucu.shared.giris(pin: "0000")
+            XCTFail("yanlış PIN kabul edildi")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "PIN yanlış")
+        }
+    }
+
+    func testListeVeAgac() async throws {
+        let l = try await Sunucu.shared.liste(klasor)
+        XCTAssertTrue(l.ogeler.contains { $0.ad == "rastgele.bin" && $0.boyut == Int64(Self.boyut) })
+        let a = try await Sunucu.shared.agac(klasor + "/Klasör")
+        XCTAssertEqual(Set(a.dosyalar.map(\.goreli)), ["Klasör/alt/ş.txt", "Klasör/b+c&d.txt"])
+        XCTAssertEqual(a.atlanan, 1, "okunamayan alt klasör sayılmadı")
+    }
+
+    func testIndirBirebirVeTarih() async throws {
+        let a = Aktarim(ayar: .default)
+        let l = try await Sunucu.shared.liste(klasor)
+        let o = try XCTUnwrap(l.ogeler.first { $0.ad == "rastgele.bin" })
+        try await a.al([o], fotograflara: false)
+        let s = try await bitmesini(a, 1)
+        XCTAssertFalse(s[0].hatali, s[0].yazi)
+        let yer = belgeler.appendingPathComponent(s[0].ad)
+        XCTAssertEqual(try Data(contentsOf: yer), Self.ornek(Self.boyut))
+        let tarih = try XCTUnwrap(try FileManager.default.attributesOfItem(atPath: yer.path)[.modificationDate] as? Date)
+        XCTAssertEqual(tarih.timeIntervalSince1970, 1_700_000_000, accuracy: 1)
+    }
+
+    func testKlasorYapisiKorunur() async throws {
+        let a = Aktarim(ayar: .default)
+        let l = try await Sunucu.shared.liste(klasor)
+        let o = try XCTUnwrap(l.ogeler.first { $0.ad == "Klasör" })
+        let atlanan = try await a.al([o], fotograflara: false)
+        XCTAssertEqual(atlanan, 1)
+        let uyari = await MainActor.run { a.uyari }
+        XCTAssertTrue(uyari?.hasPrefix("1 öğe alınamadı") == true, uyari ?? "uyarı yok")
+        let s = try await bitmesini(a, 2)
+        XCTAssertTrue(s.allSatisfy { !$0.hatali }, s.map(\.yazi).joined(separator: ", "))
+        XCTAssertEqual(try String(contentsOf: belgeler.appendingPathComponent("Klasör/alt/ş.txt"), encoding: .utf8), "şçğüöı")
+        XCTAssertEqual(try String(contentsOf: belgeler.appendingPathComponent("Klasör/b+c&d.txt"), encoding: .utf8), "artı ve")
+    }
+
+    func testGonderBirebirZorAd() async throws {
+        let a = Aktarim(ayar: .default)
+        let veri = Self.ornek(3_000_001)
+        let url = Aktarim.giden.appendingPathComponent(UUID().uuidString)
+        try veri.write(to: url)
+        let sha = try Ozet.dosya(url)
+        await MainActor.run {
+            a.gonder(dosya: url, ad: "ş + & = ?.bin", sha: sha, tarih: Date(timeIntervalSince1970: 1_600_000_000), pcKlasor: klasor)
+        }
+        let s = try await bitmesini(a, 1)
+        XCTAssertFalse(s[0].hatali, s[0].yazi)
+        XCTAssertEqual(s[0].ad, "ş + & = _.bin") // "?" Windows'ta yasak
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "gönderilen geçici dosya silinmeli")
+        // bilgisayardaki dosyayı geri indir: bayt bayt aynı, tarih korunmuş
+        let l = try await Sunucu.shared.liste(klasor)
+        let o = try XCTUnwrap(l.ogeler.first { $0.ad == s[0].ad })
+        XCTAssertEqual(o.tarih ?? 0, 1_600_000_000, accuracy: 1)
+        let geri = Aktarim(ayar: .default)
+        try await geri.al([o], fotograflara: false)
+        let g = try await bitmesini(geri, 1)
+        XCTAssertEqual(try Data(contentsOf: belgeler.appendingPathComponent(g[0].ad)), veri)
+    }
+
+    func testBozukGelenKaydedilmez() async throws {
+        var r = Sunucu.shared.istek("/api/yukle", [("klasor", klasor), ("ad", "bozuk.bin")], yontem: "PUT")
+        r.setValue(String(repeating: "0", count: 64), forHTTPHeaderField: "X-SHA256")
+        r.httpBody = Data("merhaba".utf8)
+        let (_, y) = try await URLSession.shared.data(for: r)
+        XCTAssertEqual((y as? HTTPURLResponse)?.statusCode, 422)
+        let l = try await Sunucu.shared.liste(klasor)
+        XCTAssertFalse(l.ogeler.contains { $0.ad == "bozuk.bin" })
+    }
+
+    /// Bağlantı koptu: bilgisayarda yarım kalan kısım tutulur, telefon nerede kaldığını sorup oradan sürdürür.
+    func testKopanGonderimKaldigiYerdenSurer() async throws {
+        Aktarim.dilim = 500_000 // gerçekte 256 MB; burada kalan 1,3 MB üç dilimde gider
+        defer { Aktarim.dilim = 256 << 20 }
+        let a = Aktarim(ayar: .default)
+        let veri = Self.ornek(2_000_003)
+        let url = Aktarim.giden.appendingPathComponent(UUID().uuidString)
+        try veri.write(to: url)
+        let sha = try Ozet.dosya(url)
+        var g = Gorev(tur: .gonder, ad: "yarim.bin", kaynak: url.lastPathComponent, klasor: klasor, sha: sha)
+        g.boyut = Int64(veri.count)
+        // ilk 700 KB bilgisayara ulaşmış, sonra bağlantı kopmuş
+        var r = Sunucu.shared.istek("/api/yukle", [("klasor", klasor), ("ad", g.ad), ("parca", g.parca), ("konum", "0"),
+                                                   ("toplam", String(veri.count))], yontem: "PUT")
+        r.setValue(sha, forHTTPHeaderField: "X-SHA256")
+        let (d, y) = try await URLSession.shared.upload(for: r, from: veri.prefix(700_000))
+        XCTAssertEqual((y as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(try JSONDecoder().decode(YuklemeYaniti.self, from: d).konum, 700_000)
+        await MainActor.run { a.satirlariEkle([g]); a.surdur(g) }
+        let s = try await bitmesini(a, 1)
+        XCTAssertFalse(s[0].hatali, s[0].yazi)
+        XCTAssertEqual(s[0].gorev.konum, 1_700_000, "baştan gönderdi ya da dilimlere bölmedi") // 700k → 1,2M → 1,7M → son
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let l = try await Sunucu.shared.liste(klasor)
+        let o = try XCTUnwrap(l.ogeler.first { $0.ad == s[0].ad })
+        let geri = Aktarim(ayar: .default)
+        try await geri.al([o], fotograflara: false)
+        let gg = try await bitmesini(geri, 1)
+        XCTAssertEqual(try Data(contentsOf: belgeler.appendingPathComponent(gg[0].ad)), veri)
+    }
+
+    /// Bilgisayarın küçük resmi gelir; resmi olmayan dosyada simge kalır.
+    func testOnizleme() async throws {
+        let l = try await Sunucu.shared.liste(klasor)
+        let resim = try XCTUnwrap(l.ogeler.first { $0.ad == "resim.png" })
+        let kucuk = await Onizlemeler.shared.resim(resim, 160)
+        XCTAssertEqual(try XCTUnwrap(kucuk).size.width, 160, accuracy: 1)
+        XCTAssertNotNil(Onizlemeler.shared.hazir(resim, 160), "küçük resim bellekte tutulmalı")
+        XCTAssertTrue(Onizlemeler.shared.resimli(resim))
+        let buyuk = await Onizlemeler.shared.resim(resim, 1600)
+        XCTAssertGreaterThan(try XCTUnwrap(buyuk).size.width, 160)
+        XCTAssertNil(Onizlemeler.shared.hazir(resim, 1600), "büyük önizleme bellekte tutulmamalı")
+        let bin = try XCTUnwrap(l.ogeler.first { $0.ad == "rastgele.bin" })
+        let yok = await Onizlemeler.shared.resim(bin, 160)
+        XCTAssertNil(yok)
+        XCTAssertFalse(Onizlemeler.shared.resimli(bin))
+    }
+
+    /// Oturum bir an düşerse küçük resim "yok" sayılmaz: PIN girilince gelir.
+    func testOturumDusunceResimKaybolmaz() async throws {
+        let o = Oge(ad: "resim.png", yol: klasor + "/resim.png", klasor: false, boyut: 1, tarih: 4242) // yeni önbellek anahtarı
+        Sunucu.shared.cikis()
+        let yok = await Onizlemeler.shared.resim(o, 160)
+        XCTAssertNil(yok)
+        XCTAssertTrue(Onizlemeler.shared.resimli(o), "oturum düşünce önizlemesi yok sayıldı")
+        try await Sunucu.shared.giris(pin: "2468")
+        let var_ = await Onizlemeler.shared.resim(o, 160)
+        XCTAssertNotNil(var_)
+    }
+
+    /// Dosyalar'dan kopyalama olmazsa yarım kopya kalmaz, satır hatalı biter.
+    func testKopyalanamayanArtikBirakmaz() async throws {
+        let a = Aktarim(ayar: .default)
+        let klasorUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: klasorUrl, withIntermediateDirectories: true)
+        let once = Set(try FileManager.default.contentsOfDirectory(atPath: Aktarim.giden.path))
+        await a.dosyalardan([klasorUrl], pcKlasor: klasor)
+        let s = try await bitmesini(a, 1)
+        XCTAssertTrue(s[0].hatali)
+        XCTAssertEqual(s[0].yazi, "Dosya okunamadı")
+        let sonra = Set(try FileManager.default.contentsOfDirectory(atPath: Aktarim.giden.path))
+        XCTAssertTrue(sonra.subtracting(once).isEmpty, "yarım kopya kaldı: \(sonra.subtracting(once))")
+    }
+
+    /// Geçmiş yazma: 20.000 satır ne kadar sürüyor (bulut kaydında görünür); aralık büyük listede uzar.
+    func testGecmisYazmaOlcumu() throws {
+        let satirlar = (0..<20_000).map { i in
+            Satir(gorev: Gorev(tur: .al, ad: "IMG_\(i).JPG", kaynak: "C:/Users/x/Pictures/2024/IMG_\(i).JPG", klasor: "Pictures/2024"),
+                  ad: "IMG_\(i).JPG")
+        }
+        let bas = Date()
+        let veri = try JSONEncoder().encode(satirlar)
+        try veri.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("olcum.json"), options: .atomic)
+        print("OLCUM gecmis 20000 satir: \(Int(Date().timeIntervalSince(bas) * 1000)) ms, \(veri.count / 1024) KB")
+        XCTAssertEqual(Aktarim.kayitAraligi(100), 1)
+        XCTAssertEqual(Aktarim.kayitAraligi(20_000), 10)
+        XCTAssertEqual(Aktarim.kayitAraligi(500_000), 30)
+    }
+
+    /// Olmayan aktarım "Yeniden dene" ile tamamlanır.
+    func testOlmayanYenidenDenenir() async throws {
+        let a = Aktarim(ayar: .default)
+        let o = Oge(ad: "sonra.bin", yol: klasor + "/sonra.bin", klasor: false, boyut: nil, tarih: nil)
+        try await a.al([o], fotograflara: false)
+        var s = try await bitmesini(a, 1)
+        XCTAssertTrue(s[0].hatali)
+        XCTAssertEqual(s[0].yazi, "Dosya bulunamadı")
+        // dosya bilgisayara konur, sonra yeniden denenir
+        let veri = Self.ornek(123_457)
+        let url = Aktarim.giden.appendingPathComponent(UUID().uuidString)
+        try veri.write(to: url)
+        let yukle = Aktarim(ayar: .default)
+        let sha = try Ozet.dosya(url)
+        await MainActor.run { yukle.gonder(dosya: url, ad: "sonra.bin", sha: sha, tarih: nil, pcKlasor: klasor) }
+        _ = try await bitmesini(yukle, 1)
+        await MainActor.run { a.yenidenDene() }
+        s = try await bitmesini(a, 1)
+        XCTAssertFalse(s[0].hatali, s[0].yazi)
+        XCTAssertEqual(try Data(contentsOf: belgeler.appendingPathComponent(s[0].ad)), veri)
+    }
+
+    /// Uygulama kapanıp açılınca: yarım kalan iniş baştan kurulur ve biter, geçmiş kaybolmaz.
+    func testKapanincaYarimKalanSurer() async throws {
+        let dosya = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        let l = try await Sunucu.shared.liste(klasor)
+        let o = try XCTUnwrap(l.ogeler.first { $0.ad == "rastgele.bin" })
+        var yarim = Satir(gorev: Gorev(tur: .al, ad: o.ad, kaynak: o.yol, klasor: "Yarım"), ad: o.ad)
+        yarim.yazi = "Alınıyor"
+        yarim.oran = 0.4
+        var biten = Satir(gorev: Gorev(tur: .gonder, ad: "eski.jpg", kaynak: "", klasor: klasor), ad: "eski.jpg")
+        biten.bitti = true
+        biten.yazi = "Birebir doğrulandı ✓"
+        try JSONEncoder().encode([yarim, biten]).write(to: dosya)
+        let a = await MainActor.run { Aktarim(ayar: .default, gecmis: dosya) } // uygulama yeniden açıldı
+        let s = try await bitmesini(a, 2)
+        let inen = try XCTUnwrap(s.first { $0.id == yarim.id })
+        XCTAssertFalse(inen.hatali, inen.yazi)
+        XCTAssertEqual(try Data(contentsOf: belgeler.appendingPathComponent("Yarım").appendingPathComponent(inen.ad)),
+                       Self.ornek(Self.boyut))
+        await MainActor.run { a.kaydet() }
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        let kayitli = try JSONDecoder().decode([Satir].self, from: Data(contentsOf: dosya))
+        XCTAssertEqual(Set(kayitli.map(\.id)), [yarim.id, biten.id])
+        XCTAssertTrue(kayitli.allSatisfy { $0.bitti && !$0.hatali })
+    }
+
+    /// İnmiş ama doğrulanmadan kalmış dosya: uygulama açılınca yeniden inmeden doğrulanıp yerine konur.
+    func testInenDosyaKapanincaYenidenInmez() async throws {
+        let dosya = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        let veri = Self.ornek(222_222)
+        let ad = UUID().uuidString + ".bin"
+        try veri.write(to: Aktarim.gelen.appendingPathComponent(ad))
+        let sahipsiz = Aktarim.gelen.appendingPathComponent(UUID().uuidString)
+        try Data("x".utf8).write(to: sahipsiz)
+        var g = Gorev(tur: .al, ad: "inmisti.bin", kaynak: klasor + "/boyle-bir-dosya-yok.bin", klasor: "Inmis")
+        g.inen = ad
+        g.sha = try Ozet.dosya(Aktarim.gelen.appendingPathComponent(ad))
+        g.tarih = 1_650_000_000
+        var satir = Satir(gorev: g, ad: g.ad)
+        satir.yazi = "Doğrulanıyor"
+        try JSONEncoder().encode([satir]).write(to: dosya)
+        let a = await MainActor.run { Aktarim(ayar: .default, gecmis: dosya) } // uygulama yeniden açıldı
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sahipsiz.path), "sahipsiz dosya kalmamalı")
+        let s = try await bitmesini(a, 1)
+        XCTAssertFalse(s[0].hatali, s[0].yazi) // yeniden inseydi "Dosya bulunamadı" olurdu
+        let yer = belgeler.appendingPathComponent("Inmis").appendingPathComponent(s[0].ad)
+        XCTAssertEqual(try Data(contentsOf: yer), veri)
+        let tarih = try XCTUnwrap(try FileManager.default.attributesOfItem(atPath: yer.path)[.modificationDate] as? Date)
+        XCTAssertEqual(tarih.timeIntervalSince1970, 1_650_000_000, accuracy: 1)
+    }
+
+    /// Temizle: vazgeçilen gönderimin bilgisayardaki yarım dosyası da silinir.
+    func testTemizleBilgisayardakiYarimiSiler() async throws {
+        let veri = Self.ornek(900_000)
+        let url = Aktarim.giden.appendingPathComponent(UUID().uuidString)
+        try veri.write(to: url)
+        let sha = try Ozet.dosya(url)
+        try FileManager.default.removeItem(at: url)
+        var g = Gorev(tur: .gonder, ad: "vazgecildi.bin", kaynak: url.lastPathComponent, klasor: klasor, sha: sha)
+        g.boyut = Int64(veri.count)
+        var r = Sunucu.shared.istek("/api/yukle", [("klasor", klasor), ("ad", g.ad), ("parca", g.parca), ("konum", "0"),
+                                                   ("toplam", String(veri.count))], yontem: "PUT")
+        r.setValue(sha, forHTTPHeaderField: "X-SHA256")
+        _ = try await URLSession.shared.upload(for: r, from: veri.prefix(300_000))
+        func konum() async throws -> Int64 {
+            var d = Sunucu.shared.istek("/api/yukle/durum", [("klasor", klasor), ("ad", g.ad), ("parca", g.parca),
+                                                             ("toplam", String(veri.count))])
+            d.setValue(sha, forHTTPHeaderField: "X-SHA256")
+            return try JSONDecoder().decode(YuklemeYaniti.self, from: try await URLSession.shared.data(for: d).0).konum
+        }
+        let yarim = try await konum()
+        XCTAssertEqual(yarim, 300_000)
+        var satir = Satir(gorev: g, ad: g.ad)
+        satir.bitti = true
+        satir.hatali = true
+        satir.yazi = "Durduruldu"
+        let dosya = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        try JSONEncoder().encode([satir]).write(to: dosya)
+        let a = await MainActor.run { Aktarim(ayar: .default, gecmis: dosya) }
+        await MainActor.run { a.temizle() }
+        var kalan: Int64 = -1
+        for _ in 0..<50 {
+            kalan = try await konum()
+            if kalan == 0 { break }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        XCTAssertEqual(kalan, 0, "bilgisayardaki yarım dosya silinmedi")
+        let bos = await MainActor.run { a.satirlar.isEmpty }
+        XCTAssertTrue(bos)
+    }
+
+    /// Sırada iş varken ekran kendiliğinden kapanmaz; hepsi başlayınca yine kapanabilir.
+    func testSiradaIsVarkenEkranKapanmaz() async throws {
+        Aktarim.ayniAnda = 0 // hiçbiri başlamasın: hepsi sırada beklesin
+        defer { Aktarim.ayniAnda = 32 }
+        let a = Aktarim(ayar: .default)
+        var dosyalar: [(URL, String)] = []
+        for i in 0..<2 {
+            let url = Aktarim.giden.appendingPathComponent(UUID().uuidString)
+            try Self.ornek(10_000 + i).write(to: url)
+            dosyalar.append((url, try Ozet.dosya(url)))
+        }
+        let sirada = await MainActor.run { () -> Bool in
+            a.gonder(dosya: dosyalar[0].0, ad: "ekran0.bin", sha: dosyalar[0].1, tarih: nil, pcKlasor: klasor)
+            return UIApplication.shared.isIdleTimerDisabled
+        }
+        XCTAssertTrue(sirada, "sırada iş varken ekran kapanabiliyor")
+        let basladi = await MainActor.run { () -> Bool in
+            Aktarim.ayniAnda = 32
+            a.gonder(dosya: dosyalar[1].0, ad: "ekran1.bin", sha: dosyalar[1].1, tarih: nil, pcKlasor: klasor)
+            return UIApplication.shared.isIdleTimerDisabled
+        }
+        XCTAssertFalse(basladi, "hepsi başladı: ekran kendiliğinden kapanabilmeli")
+        let s = try await bitmesini(a, 2)
+        XCTAssertTrue(s.allSatisfy { !$0.hatali }, s.map(\.yazi).joined(separator: ", "))
+        let son = await MainActor.run { UIApplication.shared.isIdleTimerDisabled }
+        XCTAssertFalse(son)
+    }
+
+    /// Bekleyen dosyalar ve geçmiş iCloud yedeğine girmez.
+    func testYedegeGirmez() throws {
+        for u in [Aktarim.giden, Aktarim.gelen, Aktarim.destek("Gecmis")] {
+            XCTAssertEqual(try u.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true, u.lastPathComponent)
+        }
+    }
+
+    /// 0 baytlık dosya iki yönde de birebir.
+    func testBosDosyaGiderVeGelir() async throws {
+        let a = Aktarim(ayar: .default)
+        let url = Aktarim.giden.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: url)
+        let sha = try Ozet.dosya(url)
+        await MainActor.run { a.gonder(dosya: url, ad: "bos.txt", sha: sha, tarih: nil, pcKlasor: klasor) }
+        let s = try await bitmesini(a, 1)
+        XCTAssertFalse(s[0].hatali, s[0].yazi)
+        let l = try await Sunucu.shared.liste(klasor)
+        let o = try XCTUnwrap(l.ogeler.first { $0.ad == s[0].ad })
+        XCTAssertEqual(o.boyut, 0)
+        let geri = Aktarim(ayar: .default)
+        try await geri.al([o], fotograflara: false)
+        let g = try await bitmesini(geri, 1)
+        XCTAssertFalse(g[0].hatali, g[0].yazi)
+        XCTAssertEqual(try Data(contentsOf: belgeler.appendingPathComponent(g[0].ad)).count, 0)
+    }
+
+    /// Klasörler önce, adlar doğal sırada; çok öğede de doğru.
+    func testSiralama() {
+        let ogeler = (0..<20_000).map { Oge(ad: "IMG_\($0).JPG", yol: "/k/\($0)", klasor: $0 % 1000 == 0, boyut: 1, tarih: nil) }
+        let s = KlasorEkrani.sirala(ogeler.shuffled(), kok: false)
+        XCTAssertEqual(s.prefix(20).allSatisfy(\.klasor), true)
+        XCTAssertEqual(s[20].ad, "IMG_1.JPG")
+        XCTAssertEqual(s[21].ad, "IMG_2.JPG") // 2, 10'dan önce
+        XCTAssertEqual(KlasorEkrani.sirala(ogeler, kok: true).map(\.yol), ogeler.map(\.yol))
+    }
+
+    /// Bilgisayar kapalıyken (hiç ilerleme yok) ekran sabaha kadar açık kalmaz.
+    func testHareketYoksaEkranSerbest() async throws {
+        Aktarim.ayniAnda = 0 // hiçbiri başlamasın: ilerleme olmaz
+        Aktarim.hareketsizSinir = 1
+        defer { Aktarim.ayniAnda = 32; Aktarim.hareketsizSinir = 120 }
+        let a = Aktarim(ayar: .default)
+        let url = Aktarim.giden.appendingPathComponent(UUID().uuidString)
+        try Self.ornek(1000).write(to: url)
+        let sha = try Ozet.dosya(url)
+        let once = await MainActor.run { () -> Bool in
+            a.gonder(dosya: url, ad: "durgun.bin", sha: sha, tarih: nil, pcKlasor: klasor)
+            return UIApplication.shared.isIdleTimerDisabled
+        }
+        XCTAssertTrue(once)
+        try await Task.sleep(nanoseconds: 2_500_000_000)
+        let sonra = await MainActor.run { UIApplication.shared.isIdleTimerDisabled }
+        XCTAssertFalse(sonra, "hiç ilerleme yokken ekran açık kalıyor")
+        await MainActor.run { a.durdur() }
+    }
+
+    /// İnen dosya doğrulanırken ekran kapanmaz (büyük dosyada doğrulama yarıda kalmasın), bitince kapanabilir.
+    func testDogrulanirkenEkranAcik() async throws {
+        let a = Aktarim(ayar: .default)
+        let ad = UUID().uuidString + ".bin"
+        try Self.ornek(333_333).write(to: Aktarim.gelen.appendingPathComponent(ad))
+        var g = Gorev(tur: .al, ad: "dogrulama.bin", kaynak: klasor + "/boyle-bir-dosya-yok.bin", klasor: "Dogrulama")
+        g.inen = ad
+        g.sha = try Ozet.dosya(Aktarim.gelen.appendingPathComponent(ad))
+        let acik = await MainActor.run { () -> Bool in
+            a.satirlariEkle([g])
+            a.surdur(g)
+            return UIApplication.shared.isIdleTimerDisabled
+        }
+        XCTAssertTrue(acik, "doğrulanırken ekran kapanabiliyor")
+        let s = try await bitmesini(a, 1)
+        XCTAssertFalse(s[0].hatali, s[0].yazi)
+        let son = await MainActor.run { UIApplication.shared.isIdleTimerDisabled }
+        XCTAssertFalse(son)
+    }
+
+    /// Fotoğraflar'dan hazırlanırken Durdur: satır durur, sonraki gönderim takılmadan biter.
+    func testHazirlanirkenDurdurTakilmaz() async throws {
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
+            return XCTFail("sanal iPhone'da Fotoğraflar izni yok")
+        }
+        let jpeg = FileManager.default.temporaryDirectory.appendingPathComponent("IMG_0100.JPG")
+        try UIGraphicsImageRenderer(size: CGSize(width: 1600, height: 1200)).jpegData(withCompressionQuality: 1) { c in
+            for i in 0..<60 {
+                UIColor(hue: CGFloat(i) / 60, saturation: 0.8, brightness: 0.9, alpha: 1).setFill()
+                c.fill(CGRect(x: i * 27, y: (i * 37) % 1200, width: 300, height: 200))
+            }
+        }.write(to: jpeg)
+        let eklenen = try await Fotograf.kaydet(jpeg, ad: "IMG_0100.JPG", video: false)
+        let kimlik = try XCTUnwrap(eklenen)
+        let a = Aktarim(ayar: .default)
+        _ = await a.fotograflardan([kimlik], pcKlasor: klasor)
+        await MainActor.run { a.durdur() }
+        var s = try await bitmesini(a, 1, sure: 30)
+        XCTAssertEqual(s[0].yazi, "Durduruldu")
+        _ = await a.fotograflardan([kimlik], pcKlasor: klasor) // kuyruk takılmadıysa bu biter
+        s = try await bitmesini(a, 2, sure: 60)
+        XCTAssertFalse(s[0].hatali, s[0].yazi)
+        let l = try await Sunucu.shared.liste(klasor)
+        XCTAssertTrue(l.ogeler.contains { $0.ad == "IMG_0100.JPG" })
+    }
+
+    /// Kaynak bozuksa (özet tutmuyor) dosya 3 denemeden sonra durur, sonsuz yeniden gönderilmez.
+    func testBozukKaynakUcDenemedeDurur() async throws {
+        let a = Aktarim(ayar: .default)
+        let url = Aktarim.giden.appendingPathComponent(UUID().uuidString)
+        try Self.ornek(50_000).write(to: url)
+        await MainActor.run {
+            a.gonder(dosya: url, ad: "bozuk-kaynak.bin", sha: String(repeating: "ab", count: 32), tarih: nil, pcKlasor: klasor)
+        }
+        let s = try await bitmesini(a, 1, sure: 120)
+        XCTAssertTrue(s[0].hatali)
+        XCTAssertEqual(s[0].yazi, "3 kez bozuk geldi")
+        XCTAssertEqual(s[0].gorev.bozuk, 3)
+        let l = try await Sunucu.shared.liste(klasor)
+        XCTAssertFalse(l.ogeler.contains { $0.ad == "bozuk-kaynak.bin" })
+    }
+
+    /// Fotoğraflar'a eklenen dosya geri alındığında bayt bayt aynı mı; bilgisayara da aynı mı gidiyor.
+    func testFotograflarBirebir() async throws {
+        let izin = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard izin == .authorized else {
+            return XCTFail("sanal iPhone'da Fotoğraflar izni verilmedi (\(izin.rawValue)); izin penceresinde takılmamak için durdu")
+        }
+        let gecici = FileManager.default.temporaryDirectory
+        var dosyalar: [(URL, Bool)] = []
+
+        let jpeg = gecici.appendingPathComponent("IMG_0001.JPG")
+        try UIGraphicsImageRenderer(size: CGSize(width: 320, height: 240)).jpegData(withCompressionQuality: 0.92) { c in
+            UIColor.systemTeal.setFill(); c.fill(CGRect(x: 0, y: 0, width: 320, height: 240))
+            UIColor.red.setFill(); c.fill(CGRect(x: 30, y: 40, width: 120, height: 80))
+        }.write(to: jpeg)
+        dosyalar.append((jpeg, false))
+
+        let heic = gecici.appendingPathComponent("IMG_0002.HEIC")
+        if let hedef = CGImageDestinationCreateWithURL(heic as CFURL, "public.heic" as CFString, 1, nil),
+           let resim = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image(actions: { c in
+               UIColor.orange.setFill(); c.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+           }).cgImage {
+            CGImageDestinationAddImage(hedef, resim, nil)
+            if CGImageDestinationFinalize(hedef) { dosyalar.append((heic, false)) }
+        }
+
+        let mov = gecici.appendingPathComponent("IMG_0003.MOV")
+        try await videoYap(mov)
+        dosyalar.append((mov, true))
+
+        let a = Aktarim(ayar: .default)
+        for (url, video) in dosyalar {
+            let asil = try Ozet.dosya(url)
+            let eklenen = try await Fotograf.kaydet(url, ad: url.lastPathComponent, video: video)
+            let kimlik = try XCTUnwrap(eklenen)
+            let varlik = try XCTUnwrap(PHAsset.fetchAssets(withLocalIdentifiers: [kimlik], options: nil).firstObject)
+            let (kaynak, ad) = try XCTUnwrap(Fotograf.kaynaklar(varlik).first { $0.0.type == (video ? .video : .photo) })
+            XCTAssertEqual(ad, url.lastPathComponent)
+            let (disari, sha) = try await Fotograf.disariAktar(kaynak, klasor: Aktarim.giden)
+            XCTAssertEqual(sha, asil, "\(ad): Fotoğraflar dosyayı değiştirdi")
+            XCTAssertEqual(try Ozet.dosya(disari), asil)
+            await MainActor.run { a.gonder(dosya: disari, ad: ad, sha: sha, tarih: varlik.creationDate, pcKlasor: klasor) }
+        }
+        let s = try await bitmesini(a, dosyalar.count)
+        XCTAssertTrue(s.allSatisfy { !$0.hatali }, s.map { "\($0.ad): \($0.yazi)" }.joined(separator: ", "))
+        print("FOTOGRAF_DENEMESI: \(dosyalar.map(\.0.lastPathComponent)) birebir")
+
+        // Geri yön: PC'deki fotoğraf telefona inince galeriye, aslı gibi
+        let onceki = PHAsset.fetchAssets(with: .image, options: nil).count
+        let l = try await Sunucu.shared.liste(klasor)
+        let o = try XCTUnwrap(l.ogeler.first { $0.ad == "IMG_0001.JPG" })
+        let geri = Aktarim(ayar: .default)
+        try await geri.al([o], fotograflara: true)
+        let g = try await bitmesini(geri, 1)
+        XCTAssertFalse(g[0].hatali, g[0].yazi)
+        XCTAssertTrue(g[0].yazi.hasSuffix("Fotoğraflar'da"), g[0].yazi)
+        XCTAssertEqual(PHAsset.fetchAssets(with: .image, options: nil).count, onceki + 1)
+        let son = PHAsset.fetchAssets(with: .image, options: { let p = PHFetchOptions(); p.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]; return p }())
+        let yeni = try XCTUnwrap((0..<son.count).map { son.object(at: $0) }.last { v in Fotograf.kaynaklar(v).contains { $0.1 == "IMG_0001.JPG" } })
+        let (kaynak, _) = try XCTUnwrap(Fotograf.kaynaklar(yeni).first { $0.0.type == .photo })
+        let (_, sha) = try await Fotograf.disariAktar(kaynak, klasor: Aktarim.giden)
+        XCTAssertEqual(sha, try Ozet.dosya(jpeg), "galeriye inen fotoğraf aslı gibi değil")
+    }
+
+    func videoYap(_ url: URL) async throws {
+        try? FileManager.default.removeItem(at: url)
+        let w = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let girdi = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64])
+        let uyarlayici = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: girdi, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64])
+        w.add(girdi)
+        XCTAssertTrue(w.startWriting())
+        w.startSession(atSourceTime: .zero)
+        for i in 0..<15 {
+            while !girdi.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 10_000_000) }
+            var kare: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, try XCTUnwrap(uyarlayici.pixelBufferPool), &kare)
+            let k = try XCTUnwrap(kare)
+            CVPixelBufferLockBaseAddress(k, [])
+            memset(CVPixelBufferGetBaseAddress(k), Int32(i * 16), CVPixelBufferGetDataSize(k))
+            CVPixelBufferUnlockBaseAddress(k, [])
+            uyarlayici.append(k, withPresentationTime: CMTime(value: Int64(i), timescale: 15))
+        }
+        girdi.markAsFinished()
+        await w.finishWriting()
+        XCTAssertEqual(w.status, .completed, w.error?.localizedDescription ?? "")
+    }
+}

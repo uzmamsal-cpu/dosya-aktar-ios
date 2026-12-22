@@ -1,0 +1,834 @@
+import Foundation
+import Photos
+import UIKit
+
+/// Bir dosyanın aktarımı. Arka plan görevinin açıklamasında ve geçmiş dosyasında saklanır:
+/// uygulama kapanıp açılsa da iş bilinir, yarım kalan kaldığı yerden sürer.
+struct Gorev: Codable, Equatable {
+    enum Tur: String, Codable { case gonder, al }
+    var kimlik = UUID().uuidString
+    var tur: Tur
+    var ad: String
+    var kaynak: String       // gonder: Giden klasöründeki dosya ("" = henüz hazırlanmadı) · al: bilgisayardaki yol
+    var klasor: String       // gonder: bilgisayardaki hedef klasör · al: telefonda Belgeler altındaki klasör ("" = kök)
+    var sha: String?
+    var tarih: Double?
+    var fotograflara = false
+    var deneme = 0
+    // gonder: bilgisayar yarım kalan dosyayı tutar, telefon nerede kaldığını sorup oradan sürdürür
+    var parca = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    var boyut: Int64 = 0
+    var konum: Int64 = 0     // bu gönderimin başladığı yer
+    var sorgu = false        // bu görev yalnız "nerede kaldı" diye soruyor
+    // Fotoğraflar'dan gelen: hazırlanmadan uygulama kapanırsa yeniden hazırlanabilsin
+    var varlik: String?
+    var kaynakTuru: Int?
+    var inen: String?        // al: Gelen klasörüne inmiş, henüz doğrulanmamış dosya (kapanırsa yeniden inmez)
+    var bozuk = 0            // üst üste bozuk gelme sayısı: bozuk kaynak sonsuz yeniden gönderilmesin
+}
+
+extension Gorev {
+    /// Eski sürümün kaydında olmayan alanlar varsayılanla dolar (geçmiş ve süren işler kaybolmasın).
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        self.init(tur: try c.decode(Tur.self, forKey: .tur), ad: try c.decode(String.self, forKey: .ad),
+                  kaynak: try c.decode(String.self, forKey: .kaynak), klasor: try c.decode(String.self, forKey: .klasor))
+        kimlik = try c.decode(String.self, forKey: .kimlik)
+        sha = try c.decodeIfPresent(String.self, forKey: .sha)
+        tarih = try c.decodeIfPresent(Double.self, forKey: .tarih)
+        fotograflara = try c.decodeIfPresent(Bool.self, forKey: .fotograflara) ?? false
+        deneme = try c.decodeIfPresent(Int.self, forKey: .deneme) ?? 0
+        parca = try c.decodeIfPresent(String.self, forKey: .parca) ?? parca
+        boyut = try c.decodeIfPresent(Int64.self, forKey: .boyut) ?? 0
+        konum = try c.decodeIfPresent(Int64.self, forKey: .konum) ?? 0
+        sorgu = try c.decodeIfPresent(Bool.self, forKey: .sorgu) ?? false
+        varlik = try c.decodeIfPresent(String.self, forKey: .varlik)
+        kaynakTuru = try c.decodeIfPresent(Int.self, forKey: .kaynakTuru)
+        inen = try c.decodeIfPresent(String.self, forKey: .inen)
+        bozuk = try c.decodeIfPresent(Int.self, forKey: .bozuk) ?? 0
+    }
+}
+
+struct Satir: Identifiable, Equatable, Codable {
+    var gorev: Gorev
+    var ad: String
+    var oran: Double = 0
+    var yazi = "Sırada"
+    var bitti = false
+    var hatali = false
+    var id: String { gorev.kimlik }
+    var tur: Gorev.Tur { gorev.tur }
+}
+
+enum AktarimHatasi: Error { case bozuk, yok }
+
+/// iOS'tan kısa ek süre: ekran kilitlenince telefondaki iş (hazırlama, doğrulama) yarıda kesilmesin.
+/// Süre dolarsa düzgünce bırakılır (bırakılmazsa iOS uygulamayı kapatır); iş uygulama açılınca sürer.
+final class ArkaPlan {
+    private var kimlik = UIBackgroundTaskIdentifier.invalid
+    init(_ ad: String) {
+        kimlik = UIApplication.shared.beginBackgroundTask(withName: ad) { self.bitir() }
+    }
+    func bitir() {
+        guard kimlik != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(kimlik)
+        kimlik = .invalid
+    }
+}
+
+/// Aktarımlar iOS'un arka plan aktarım servisiyle yapılır: ekran kilitlense, uygulamadan çıkılsa da sürer;
+/// dosya hiçbir zaman belleğe alınmaz (GB'lık video da olur). Kopan aktarım iki yönde de kaldığı yerden sürer.
+final class Aktarim: NSObject, ObservableObject {
+    static let shared = Aktarim(ayar: {
+        let c = URLSessionConfiguration.background(withIdentifier: "com.dosyaaktar.app.aktarim")
+        c.isDiscretionary = false
+        c.sessionSendsLaunchEvents = true
+        c.httpMaximumConnectionsPerHost = 4
+        c.timeoutIntervalForRequest = 600 // bilgisayar büyük dosyanın özetini çıkarırken beklenir
+        c.timeoutIntervalForResource = 7 * 86400
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        return c
+    }(), gecmis: destek("Gecmis").appendingPathComponent("aktarimlar.json"))
+
+    static let giden = destek("Giden")
+    static let gelen = destek("Gelen")
+    static let fotoUzanti: Set<String> = ["jpg", "jpeg", "heic", "heif", "png", "gif", "tif", "tiff", "dng", "webp"]
+    static let videoUzanti: Set<String> = ["mov", "mp4", "m4v"]
+    static var ayniAnda = 32 // en çok bu kadar arka plan görevi birden; binlercesi iOS'u yorar, telefonu ısıtır
+    static var dilim: Int64 = 256 << 20 // kopan gönderim bu boyda parçalarla sürer: telefonda az yer, kısa kopyalama
+    static var hareketsizSinir: TimeInterval = 120 // bu kadar hiç ilerleme yoksa: ekran serbest, satırda "Bilgisayar bekleniyor"
+    static let denemeHakki = 12 // bekleme 2, 4 … 60 sn: toplam ~8 dk (bilgisayar kopan bağlantıyı 5 dk'da bırakır)
+
+    @Published private(set) var satirlar: [Satir] = [] { didSet { ekraniAyarla() } }
+    @Published var pinGerekli = false
+    /// Hangi ekranda olursa olsun gösterilecek uyarı (klasör ekranından çıkılsa da kaybolmaz).
+    @Published var uyari: String?
+    var arkaPlanBitti: (() -> Void)?
+
+    // Bu değişkenlere yalnız ana iş parçacığında dokunulur (oturumun temsilci kuyruğu .main).
+    private var oturum: URLSession!
+    private let gecmis: URL?
+    private let yazmaKuyrugu = DispatchQueue(label: "aktarim.gecmis", qos: .utility)
+    private var dizin: [String: Int] = [:]     // iş kimliği → satır sırası
+    private var kayit: [Int: Gorev] = [:]      // canlı görev → iş
+    private var canli: [String: Int] = [:]     // iş kimliği → canlı görev
+    private var sira: [Gorev] = []             // başlamayı bekleyenler (sondan alınır)
+    private var hazirlanacak: [Gorev] = []     // Fotoğraflar'dan dışarı alınacaklar
+    private var hazirlaniyor = false { didSet { ekraniAyarla() } }
+    private var durdurulan: Set<String> = []
+    private var kusak = 0                      // Durdur'a her basışta artar: o an hazırlanan seçimin kalanı da durur
+    private var yerelIs: Set<String> = [] { didSet { ekraniAyarla() } } // telefonda hazırlanan/doğrulanan (canlı görevi yok ama sürüyor)
+    private var sonHareket = Date()            // son ilerleme, bitiş ya da yeni iş
+    private var denetci: Timer?
+    private let acilis = Date()
+    private var yanitlar: [Int: Data] = [:]
+    private var inenler: [Int: (URL, String?, Double?)] = [:]
+    private var kayitBekliyor = false
+
+    static func destek(_ ad: String) -> URL {
+        var u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(ad, isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        var d = URLResourceValues()
+        d.isExcludedFromBackup = true // bekleyen kopyalar, dosya adları ve PC yolları iCloud yedeğine girmesin
+        try? u.setResourceValues(d)
+        return u
+    }
+
+    static func boyut(_ u: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: u.path))?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
+    init(ayar: URLSessionConfiguration, gecmis: URL? = nil) {
+        self.gecmis = gecmis
+        super.init()
+        if let gecmis {
+            satirlar = (try? JSONDecoder().decode([Satir].self, from: Data(contentsOf: gecmis))) ?? []
+            dizinKur()
+            // İnmiş ama doğrulanmadan kalmış dosya yeniden inmez, açılınca doğrulanır; sahipsiz kalan silinir
+            let bekleyen = Set(satirlar.filter { !$0.bitti }.compactMap(\.gorev.inen))
+            for u in (try? FileManager.default.contentsOfDirectory(at: Self.gelen, includingPropertiesForKeys: nil)) ?? []
+            where !bekleyen.contains(u.lastPathComponent) {
+                try? FileManager.default.removeItem(at: u)
+            }
+            _ = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
+                                                   queue: .main) { [weak self] _ in self?.kaydet() }
+        }
+        oturum = URLSession(configuration: ayar, delegate: self, delegateQueue: .main)
+        oturum.getAllTasks { gorevler in // uygulama yeniden açıldıysa süren aktarımlar listeye geri gelir
+            DispatchQueue.main.async {
+                for t in gorevler where t.state != .completed {
+                    guard let g = Self.gorev(t) else { continue }
+                    self.kayit[t.taskIdentifier] = g
+                    self.canli[g.kimlik] = t.taskIdentifier
+                    self.satirlariEkle([g])
+                }
+                // Önce iOS'un "uygulama kapanınca iptal ettim" haberleri işlensin, sonra sahipsiz kalanlar sürdürülür
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.yarimKalanlariSurdur() }
+            }
+        }
+    }
+
+    private static func gorev(_ t: URLSessionTask) -> Gorev? {
+        t.taskDescription.flatMap { try? JSONDecoder().decode(Gorev.self, from: Data($0.utf8)) }
+    }
+
+    // MARK: - Liste ve geçmiş
+
+    func satirlariEkle(_ gorevler: [Gorev], yazi: String = "Sırada") {
+        let yeni = gorevler.filter { dizin[$0.kimlik] == nil }.map { Satir(gorev: $0, ad: $0.ad, yazi: yazi) }
+        guard !yeni.isEmpty else { return }
+        hareket()
+        satirlar.insert(contentsOf: yeni.reversed(), at: 0)
+        dizinKur()
+        kayitPlanla()
+    }
+
+    private func dizinKur() {
+        dizin = Dictionary(satirlar.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private func satir(_ id: String) -> Satir? {
+        dizin[id].flatMap { $0 < satirlar.count && satirlar[$0].id == id ? satirlar[$0] : nil }
+    }
+
+    private func guncelle(_ id: String, kaydet: Bool = true, _ degis: (inout Satir) -> Void) {
+        guard let i = dizin[id], i < satirlar.count, satirlar[i].id == id else { return }
+        var s = satirlar[i]
+        degis(&s)
+        if s != satirlar[i] {
+            satirlar[i] = s
+            if kaydet { kayitPlanla() }
+        }
+    }
+
+    /// Telefonda yer bitti mi, yoksa dosya mı okunamadı: kullanıcıya doğru yazı.
+    static func okumaHatasi(_ error: Error) -> String {
+        let e = error as NSError
+        return e.code == NSFileWriteOutOfSpaceError || (e.domain == NSPOSIXErrorDomain && e.code == Int(ENOSPC))
+            ? "Telefonda yer kalmadı" : "Dosya okunamadı"
+    }
+
+    /// Geçmiş dosyası en çok saniyede bir yazılır (ilerleme yüzdesi yazdırmaz: boşuna ısınmasın).
+    /// Çok büyük klasör inerken (2000+ satır) aralık uzar: her saniye megabaytlarca yazıp telefonu ısıtmasın.
+    static func kayitAraligi(_ satir: Int) -> TimeInterval { min(30, max(1, Double(satir) / 2000)) }
+
+    private func kayitPlanla() {
+        guard gecmis != nil, !kayitBekliyor else { return }
+        kayitBekliyor = true
+        let arka = ArkaPlan("kayit") // kilitli telefonda iOS uygulamayı kayıttan önce uyutmasın (biten iş yeniden inmesin)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.kayitAraligi(satirlar.count)) { self.kaydet(); arka.bitir() }
+    }
+
+    func kaydet() {
+        kayitBekliyor = false
+        guard let gecmis else { return }
+        var basarili = 0 // başarıyla bitenlerin en yeni 2000'i; olmayanlar ve sürenler hep kalır
+        let tutulan = satirlar.filter { s in
+            guard s.bitti && !s.hatali else { return true }
+            basarili += 1
+            return basarili <= 2000
+        }
+        let arka = ArkaPlan("kayit")
+        yazmaKuyrugu.async {
+            try? JSONEncoder().encode(tutulan).write(to: gecmis, options: .atomic)
+            DispatchQueue.main.async { arka.bitir() }
+        }
+    }
+
+    /// Sırada ya da telefonda hazırlanan iş varken ekran kendiliğinden kapanmaz: kilitli telefonda iOS yeni
+    /// aktarımları geciktirir, Fotoğraflar'dan hazırlama durur. Hepsi başlayınca ekran yine kendiliğinden kapanır;
+    /// 2 dk hiç ilerleme yoksa da (bilgisayar kapalı) kapanır, ekran boşuna açık kalmaz.
+    var ekranAcikKalmali: Bool {
+        if hazirlaniyor || !yerelIs.isEmpty || !hazirlanacak.isEmpty { return true }
+        return !sira.isEmpty && Date().timeIntervalSince(sonHareket) < Self.hareketsizSinir
+    }
+
+    private func hareket() { sonHareket = Date() }
+
+    private func ekraniAyarla() {
+        let acik = ekranAcikKalmali
+        if UIApplication.shared.isIdleTimerDisabled != acik { UIApplication.shared.isIdleTimerDisabled = acik }
+        let gerek = acik || !kayit.isEmpty || !sira.isEmpty
+        if gerek, denetci == nil {
+            denetci = Timer.scheduledTimer(withTimeInterval: min(30, Self.hareketsizSinir / 2), repeats: true) { [weak self] _ in
+                self?.durgunluk()
+            }
+        } else if !gerek {
+            denetci?.invalidate()
+            denetci = nil
+        }
+    }
+
+    /// Uzun süredir hiç ilerleme yok: arka plan aktarımı bilgisayar açılana kadar hata vermeden bekler. Satırda yazar.
+    private func durgunluk() {
+        if Date().timeIntervalSince(sonHareket) >= Self.hareketsizSinir {
+            for g in kayit.values { guncelle(g.kimlik, kaydet: false) { $0.yazi = "Bilgisayar bekleniyor" } }
+        }
+        ekraniAyarla()
+    }
+
+    /// Bitenleri listeden kaldırır; olmayanların telefonda bekleyen dosyası da silinir.
+    func temizle() {
+        for s in satirlar where s.bitti && s.hatali {
+            gidenSil(s.gorev)
+            if s.tur == .gonder && !s.gorev.kaynak.isEmpty { Sunucu.shared.parcaSil(klasor: s.gorev.klasor, parca: s.gorev.parca) }
+        }
+        satirlar.removeAll { $0.bitti }
+        dizinKur()
+        kayitPlanla()
+    }
+
+    func durdur() {
+        kusak += 1
+        durdurulan.formUnion(satirlar.filter { !$0.bitti }.map(\.id))
+        let bekleyen = sira + hazirlanacak
+        sira.removeAll()
+        hazirlanacak.removeAll()
+        for g in bekleyen { bitir(g, hata: "Durduruldu") }
+        Fotograf.iptal()
+        oturum.getAllTasks { $0.forEach { $0.cancel() } }
+    }
+
+    /// Olmayanları baştan değil, kaldıkları yerden yeniden başlatır.
+    func yenidenDene() {
+        for s in satirlar where s.hatali { surdur(s.gorev) }
+    }
+
+    /// PIN yeniden girildi: oturum düştüğü için duranlar kendiliğinden sürer.
+    func pinGirildi() {
+        for s in satirlar where s.hatali && s.yazi == "PIN gerekli" { surdur(s.gorev) }
+    }
+
+    /// Kapanınca yarım kalanlar: canlı görevi olmayan, sırada da beklemeyen her iş kaldığı yerden sürer.
+    private func yarimKalanlariSurdur() {
+        guard gecmis != nil else { return }
+        let kullanilan = Set(satirlar.map(\.gorev.kaynak).filter { !$0.isEmpty })
+        for u in (try? FileManager.default.contentsOfDirectory(at: Self.giden, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            let ad = u.lastPathComponent
+            let tarih = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantFuture
+            if tarih < acilis && !kullanilan.contains(ad) && !kullanilan.contains((ad as NSString).deletingPathExtension) {
+                try? FileManager.default.removeItem(at: u) // önceki açılıştan sahipsiz kalmış geçici dosya yer tutmasın
+            }
+        }
+        let bekleyen = Set((sira + hazirlanacak).map(\.kimlik)).union(yerelIs)
+        for s in satirlar where !s.bitti && canli[s.id] == nil && !bekleyen.contains(s.id) {
+            surdur(s.gorev)
+        }
+    }
+
+    /// İşi kaldığı yerden yeniden kurar: indirme baştan (iOS devam verisi yoksa), gönderme bilgisayarda kalan
+    /// kısımdan, Fotoğraflar'dan gelen ama hazırlanmamış olan yeniden hazırlanarak.
+    func surdur(_ g: Gorev) {
+        var g = g
+        g.deneme = 0
+        g.bozuk = 0
+        hareket()
+        durdurulan.remove(g.kimlik)
+        let dosya = Self.giden.appendingPathComponent(g.kaynak)
+        if g.tur == .al {
+            if let inen = g.inen, FileManager.default.fileExists(atPath: Self.gelen.appendingPathComponent(inen).path) {
+                return dogrulaVeYerlestir(g) // inmişti, doğrulanmadan kalmış: yeniden inmez
+            }
+            g.inen = nil
+            g.sorgu = false
+            sirayaKoy(g)
+        } else if !g.kaynak.isEmpty && FileManager.default.fileExists(atPath: dosya.path) {
+            g.sorgu = true
+            sirayaKoy(g)
+        } else if g.varlik != nil {
+            g.kaynak = ""
+            guncelle(g.kimlik) { $0.gorev = g; $0.bitti = false; $0.hatali = false; $0.yazi = "Hazırlanacak" }
+            hazirlanacak.append(g)
+            hazirla()
+        } else {
+            guncelle(g.kimlik) { $0.gorev = g; $0.bitti = true; $0.hatali = true; $0.yazi = "Yarım kaldı, yeniden seçin" }
+        }
+    }
+
+    private func sirayaKoy(_ g: Gorev) {
+        guncelle(g.kimlik) { $0.gorev = g; $0.bitti = false; $0.hatali = false; $0.yazi = "Sırada" }
+        sira.append(g)
+        siradakiler()
+    }
+
+    private func siradakiler() {
+        while kayit.count < Self.ayniAnda, let g = sira.popLast() { baslat(g) }
+        ekraniAyarla()
+    }
+
+    // MARK: - Başlatma
+
+    /// Telefondan bilgisayara. Dosya Giden klasöründe hazır, özeti biliniyor. Ana iş parçacığında çağrılır.
+    func gonder(dosya: URL, ad: String, sha: String, tarih: Date?, pcKlasor: String) {
+        var g = Gorev(tur: .gonder, ad: ad, kaynak: dosya.lastPathComponent, klasor: pcKlasor, sha: sha,
+                      tarih: tarih?.timeIntervalSince1970)
+        g.boyut = Self.boyut(dosya)
+        satirlariEkle([g])
+        sira.append(g)
+        siradakiler()
+    }
+
+    /// Bilgisayardan telefona. Klasörler dosya dosya, klasör yapısı korunarak iner.
+    /// Döner: klasörlerde okunamadığı için alınamayan öğe sayısı (kullanıcıya söylenir).
+    @discardableResult
+    func al(_ ogeler: [Oge], fotograflara: Bool) async throws -> Int {
+        let k = await MainActor.run { kusak }
+        var liste: [Gorev] = []
+        var atlanan = 0
+        for o in ogeler {
+            if o.klasor {
+                let agac = try await Sunucu.shared.agac(o.yol)
+                atlanan += agac.atlanan ?? 0
+                for d in agac.dosyalar {
+                    liste.append(Gorev(tur: .al, ad: (d.goreli as NSString).lastPathComponent, kaynak: d.yol,
+                                       klasor: (d.goreli as NSString).deletingLastPathComponent, fotograflara: false)) // klasör Dosyalar'da bir arada kalır
+                }
+            } else {
+                liste.append(Gorev(tur: .al, ad: o.ad, kaynak: o.yol, klasor: "", fotograflara: fotograflara))
+            }
+        }
+        let hepsi = liste, alinamayan = atlanan
+        await MainActor.run {
+            guard kusak == k else { return } // klasör listelenirken Durdur'a basıldı
+            satirlariEkle(hepsi)
+            sira.append(contentsOf: hepsi.reversed())
+            siradakiler()
+            if alinamayan > 0 { uyari = "\(alinamayan) öğe alınamadı (kısayol, uzun yol ya da izin yok)" }
+        }
+        return atlanan
+    }
+
+    /// Fotoğraflar'dan seçilenler: her biri aslı gibi dışarı alınır (sırayla, telefon ısınmasın), sonra gider.
+    func fotograflardan(_ kimlikler: [String], pcKlasor: String) async -> String? {
+        let k = await MainActor.run { kusak }
+        var varliklar: [PHAsset] = []
+        PHAsset.fetchAssets(withLocalIdentifiers: kimlikler, options: nil).enumerateObjects { a, _, _ in varliklar.append(a) }
+        var liste: [Gorev] = []
+        for a in varliklar {
+            for (k, ad) in Fotograf.kaynaklar(a) {
+                var g = Gorev(tur: .gonder, ad: ad, kaynak: "", klasor: pcKlasor, tarih: a.creationDate?.timeIntervalSince1970)
+                g.varlik = a.localIdentifier
+                g.kaynakTuru = k.type.rawValue
+                liste.append(g)
+            }
+        }
+        let hepsi = liste
+        await MainActor.run {
+            guard kusak == k else { return } // listelenirken Durdur'a basıldı
+            satirlariEkle(hepsi, yazi: "Hazırlanacak")
+            hazirlanacak.append(contentsOf: hepsi)
+            hazirla()
+        }
+        return varliklar.count < kimlikler.count
+            ? "Bazı fotoğraflara izin yok. Ayarlar › Dosya Aktar › Fotoğraflar › Tüm Fotoğraflar" : nil
+    }
+
+    /// Sıradaki fotoğrafı Fotoğraflar'dan dışarı alır; bitince hemen gönderilir, sonra sıradaki.
+    /// Uygulama kapanırsa kalanlar geçmişte "Hazırlanacak" durur, açılınca sürer.
+    private func hazirla() {
+        guard !hazirlaniyor, !hazirlanacak.isEmpty else { return }
+        hazirlaniyor = true
+        let g = hazirlanacak.removeFirst()
+        yerelIs.insert(g.kimlik)
+        guncelle(g.kimlik) { $0.yazi = "Hazırlanıyor" }
+        let arka = ArkaPlan("hazirla")
+        Task {
+            let sonuc = await Self.disariAl(g)
+            await MainActor.run {
+                self.hazirlaniyor = false
+                self.yerelIs.remove(g.kimlik)
+                switch sonuc {
+                case .success(let h):
+                    self.guncelle(h.kimlik) { $0.gorev = h }
+                    if self.durdurulan.remove(h.kimlik) != nil { self.bitir(h, hata: "Durduruldu") }
+                    else { self.sira.append(h); self.siradakiler() }
+                case .failure:
+                    let durdu = self.durdurulan.remove(g.kimlik) != nil
+                    self.bitir(g, hata: durdu ? "Durduruldu" : "Fotoğraflar'dan alınamadı")
+                }
+                arka.bitir()
+                self.hazirla()
+            }
+        }
+    }
+
+    private static func disariAl(_ g: Gorev) async -> Result<Gorev, Error> {
+        guard let v = g.varlik, let a = PHAsset.fetchAssets(withLocalIdentifiers: [v], options: nil).firstObject,
+              let k = Fotograf.kaynaklar(a).first(where: { $0.0.type.rawValue == g.kaynakTuru }) else {
+            return .failure(AktarimHatasi.yok)
+        }
+        do {
+            let (url, sha) = try await Fotograf.disariAktar(k.0, klasor: giden)
+            var h = g
+            h.kaynak = url.lastPathComponent
+            h.sha = sha
+            h.boyut = boyut(url)
+            return .success(h)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// Dosyalar uygulamasından seçilenler: kopyalanırken özeti çıkarılır, sonra gider.
+    func dosyalardan(_ urller: [URL], pcKlasor: String) async {
+        let k = await MainActor.run { kusak }
+        for u in urller {
+            guard await MainActor.run(body: { kusak }) == k else { break } // Durdur: kalanlar hazırlanmaz
+            let h = Gorev(tur: .gonder, ad: u.lastPathComponent, kaynak: "", klasor: pcKlasor)
+            let arka = await MainActor.run { () -> ArkaPlan in
+                satirlariEkle([h], yazi: "Hazırlanıyor")
+                yerelIs.insert(h.kimlik)
+                return ArkaPlan("kopyala") // büyük dosya kopyalanırken ekran kilitlenirse yarıda kalmasın
+            }
+            defer { Task { @MainActor in arka.bitir() } }
+            let erisim = u.startAccessingSecurityScopedResource()
+            let hedef = Self.giden.appendingPathComponent(UUID().uuidString)
+            do {
+                let sha = try Ozet.kopyala(u, hedef)
+                let tarih = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                var g = h
+                g.kaynak = hedef.lastPathComponent
+                g.sha = sha
+                g.tarih = tarih?.timeIntervalSince1970
+                g.boyut = Self.boyut(hedef)
+                let hazir = g
+                await MainActor.run {
+                    yerelIs.remove(hazir.kimlik)
+                    guncelle(hazir.kimlik) { $0.gorev = hazir }
+                    if durdurulan.remove(hazir.kimlik) != nil { bitir(hazir, hata: "Durduruldu") }
+                    else { sira.append(hazir); siradakiler() }
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: hedef) // yarım kopya telefonda yer tutmasın
+                let yazi = Self.okumaHatasi(error)
+                await MainActor.run { yerelIs.remove(h.kimlik); bitir(h, hata: yazi) }
+            }
+            if erisim { u.stopAccessingSecurityScopedResource() }
+        }
+    }
+
+    private func yuklemeSorgusu(_ g: Gorev) -> [(String, String)] {
+        [("klasor", g.klasor), ("ad", g.ad), ("parca", g.parca), ("toplam", String(g.boyut))]
+    }
+
+    private func baslat(_ g: Gorev, devam: Data? = nil, gecikme: TimeInterval = 0) {
+        var g = g
+        if g.tur == .gonder && g.boyut == 0 { g.boyut = Self.boyut(Self.giden.appendingPathComponent(g.kaynak)) }
+        let t: URLSessionTask
+        switch g.tur {
+        case .gonder where g.sorgu: // arka planda yalnız indirme/yükleme görevi olur: soru da indirme görevi
+            var r = Sunucu.shared.istek("/api/yukle/durum", yuklemeSorgusu(g))
+            r.setValue(g.sha, forHTTPHeaderField: "X-SHA256")
+            if let tarih = g.tarih { r.setValue(String(tarih), forHTTPHeaderField: "X-Tarih") } // tam gelmişse bilgisayar yerine koyar
+            t = oturum.downloadTask(with: r)
+        case .gonder:
+            var r = Sunucu.shared.istek("/api/yukle", yuklemeSorgusu(g) + [("konum", String(g.konum))], yontem: "PUT")
+            r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            r.setValue(g.sha, forHTTPHeaderField: "X-SHA256")
+            if let tarih = g.tarih { r.setValue(String(tarih), forHTTPHeaderField: "X-Tarih") }
+            t = oturum.uploadTask(with: r, fromFile: Self.giden.appendingPathComponent(g.konum > 0 ? g.kaynak + ".devam" : g.kaynak))
+        case .al:
+            t = devam.map { oturum.downloadTask(withResumeData: $0) }
+                ?? oturum.downloadTask(with: Sunucu.shared.istek("/api/indir", [("yol", g.kaynak)]))
+        }
+        t.taskDescription = String(data: try! JSONEncoder().encode(g), encoding: .utf8)
+        if gecikme > 0 { t.earliestBeginDate = Date().addingTimeInterval(gecikme) }
+        kayit[t.taskIdentifier] = g
+        canli[g.kimlik] = t.taskIdentifier
+        guncelle(g.kimlik) { $0.gorev = g }
+        t.resume()
+    }
+
+    // MARK: - Sonuç
+
+    /// Geçici sorunlarda bekleyip yeniden dener; gönderme bilgisayarda kalan kısımdan sürer.
+    private func tekrar(_ g: Gorev, devam: Data? = nil, _ neden: String, yazi: String? = nil) {
+        guard g.deneme < Self.denemeHakki else { return bitir(g, hata: neden) }
+        var g = g
+        g.deneme += 1
+        if g.tur == .gonder { g.sorgu = true }
+        let gosterilen = yazi ?? "\(neden), yeniden denenecek"
+        guncelle(g.kimlik) { $0.gorev = g; $0.yazi = gosterilen }
+        baslat(g, devam: devam, gecikme: Double(min(60, 1 << g.deneme))) // 2, 4, 8 … 60 sn
+    }
+
+    /// Bozuk gelme üst üste 3 kez olursa durur: kaynak bozuksa dosya boşuna defalarca gitmesin.
+    private func bozukGeldi(_ g: Gorev) {
+        var g = g
+        g.bozuk += 1
+        guard g.bozuk < 3 else { return bitir(g, hata: "3 kez bozuk geldi") }
+        tekrar(g, "Bozuk geldi")
+    }
+
+    /// Bilgisayardan beklenen cevap gelmedi. 200 gelip cevap okunamadıysa dosya ulaşmış olabilir: durum sorulur.
+    private func olmadi(_ g: Gorev, _ kod: Int, _ mesaj: String) {
+        if kod == 200 { tekrar(g, "Bilgisayarın cevabı okunamadı", yazi: "Bilgisayarla eşleniyor") }
+        else if Self.geciciMi(kod) { tekrar(g, Self.neden(kod, mesaj)) }
+        else { bitir(g, hata: mesaj) }
+    }
+
+    private func bitir(_ g: Gorev, hata: String?, yer: String? = nil, ad: String? = nil) {
+        hareket()
+        if hata == nil, g.tur == .gonder { gidenSil(g) } // olmayanın dosyası "Yeniden dene" için kalır
+        guncelle(g.kimlik) {
+            $0.gorev = g
+            if let ad { $0.ad = ad }
+            $0.bitti = true
+            $0.hatali = hata != nil
+            $0.yazi = hata ?? ("Birebir doğrulandı ✓" + (yer.map { " · \($0)" } ?? ""))
+            if hata == nil { $0.oran = 1 }
+        }
+        siradakiler()
+    }
+
+    private func gidenSil(_ g: Gorev) {
+        guard !g.kaynak.isEmpty else { return }
+        try? FileManager.default.removeItem(at: Self.giden.appendingPathComponent(g.kaynak))
+        try? FileManager.default.removeItem(at: Self.giden.appendingPathComponent(g.kaynak + ".devam"))
+    }
+
+    /// Bilgisayar dosyanın `konum`a kadarını almış: sıradaki dilim ayrı bir dosyaya kopyalanır, oradan gönderilir.
+    private func devamEt(_ g: Gorev, _ konum: Int64) {
+        var g = g
+        g.sorgu = false
+        g.konum = min(max(konum, 0), g.boyut)
+        let hazir = g
+        guncelle(g.kimlik) { $0.gorev = hazir; $0.yazi = hazir.konum > 0 ? "Kaldığı yerden sürüyor" : "Sırada" }
+        guard g.konum > 0 else { return baslat(hazir) }
+        let kaynak = Self.giden.appendingPathComponent(g.kaynak)
+        let kalan = Self.giden.appendingPathComponent(g.kaynak + ".devam")
+        let arka = ArkaPlan("devam")
+        yerelIs.insert(g.kimlik)
+        Task.detached(priority: .utility) {
+            var hata: String?
+            do {
+                try Self.kalaniKopyala(kaynak, kalan, hazir.konum, min(hazir.boyut - hazir.konum, Self.dilim))
+            } catch {
+                hata = Self.okumaHatasi(error)
+            }
+            let sonuc = hata
+            await MainActor.run {
+                self.yerelIs.remove(hazir.kimlik)
+                if self.durdurulan.remove(hazir.kimlik) != nil { self.bitir(hazir, hata: "Durduruldu") }
+                else if let sonuc { self.bitir(hazir, hata: sonuc) } else { self.baslat(hazir) }
+                arka.bitir()
+            }
+        }
+    }
+
+    static func kalaniKopyala(_ kaynak: URL, _ hedef: URL, _ konum: Int64, _ uzunluk: Int64) throws {
+        let oku = try FileHandle(forReadingFrom: kaynak)
+        defer { try? oku.close() }
+        try oku.seek(toOffset: UInt64(konum))
+        FileManager.default.createFile(atPath: hedef.path, contents: nil)
+        let yaz = try FileHandle(forWritingTo: hedef)
+        defer { try? yaz.close() }
+        var kalan = uzunluk
+        while kalan > 0 {
+            let d = try autoreleasepool { try oku.read(upToCount: Int(min(kalan, 4 << 20))) } ?? Data()
+            if d.isEmpty { break }
+            try yaz.write(contentsOf: d)
+            kalan -= Int64(d.count)
+        }
+    }
+
+    /// İnen dosya (görevde: Gelen'deki adı, bilgisayarın özeti ve tarihi) doğrulanıp yerine konur.
+    private func dogrulaVeYerlestir(_ g: Gorev) {
+        let dosya = Self.gelen.appendingPathComponent(g.inen ?? "-")
+        guncelle(g.kimlik) { $0.gorev = g; $0.bitti = false; $0.hatali = false; $0.yazi = "Doğrulanıyor"; $0.oran = 1 }
+        yerelIs.insert(g.kimlik)
+        let arka = ArkaPlan("dogrula")
+        let beklenen = g.sha, tarih = g.tarih
+        Task.detached(priority: .utility) {
+            let sonuc: Result<(ad: String, yer: String), Error>
+            do {
+                guard let beklenen, try Ozet.dosya(dosya) == beklenen.lowercased() else { throw AktarimHatasi.bozuk }
+                if let tarih {
+                    try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: tarih)], ofItemAtPath: dosya.path)
+                }
+                sonuc = .success(try await Self.yerlestir(dosya, g))
+            } catch {
+                sonuc = .failure(error)
+            }
+            await MainActor.run {
+                self.yerelIs.remove(g.kimlik)
+                self.durdurulan.remove(g.kimlik) // inmiş dosya durdurulmaz, yerine konur
+                switch sonuc {
+                case .success(let v):
+                    self.bitir(g, hata: nil, yer: v.yer, ad: v.ad)
+                case .failure(let e):
+                    try? FileManager.default.removeItem(at: dosya)
+                    var h = g
+                    h.inen = nil
+                    switch e as? AktarimHatasi {
+                    case .bozuk: self.bozukGeldi(h)
+                    case .yok: self.tekrar(h, "Fotoğraflar almadı")
+                    case nil: self.bitir(h, hata: e.localizedDescription)
+                    }
+                }
+                arka.bitir()
+            }
+        }
+    }
+
+    /// Doğrulanmış dosyayı yerine koyar: fotoğraf/video Fotoğraflar'a, gerisi Dosyalar'a. Döner: ad ve nereye kondu.
+    static func yerlestir(_ dosya: URL, _ g: Gorev) async throws -> (ad: String, yer: String) {
+        var yer = "Dosyalar'da"
+        let uzanti = (g.ad as NSString).pathExtension.lowercased()
+        let video = videoUzanti.contains(uzanti)
+        if g.fotograflara && (video || fotoUzanti.contains(uzanti)) {
+            do {
+                try await Fotograf.kaydet(dosya, ad: g.ad, video: video, tasi: true) // kopya değil taşıma: daha az yazma, ısınma
+                return (g.ad, "Fotoğraflar'da")
+            } catch {
+                yer = "Fotoğraflar almadı, Dosyalar'da" // izin yok ya da biçim kabul edilmedi
+                guard FileManager.default.fileExists(atPath: dosya.path) else { throw AktarimHatasi.yok }
+            }
+        }
+        let belgeler = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let parcalar = g.klasor.split(separator: "/").filter { $0 != ".." && $0 != "." }
+        let klasor = parcalar.reduce(belgeler) { $0.appendingPathComponent(String($1), isDirectory: true) }
+        try FileManager.default.createDirectory(at: klasor, withIntermediateDirectories: true)
+        let hedef = benzersiz(klasor, g.ad)
+        try FileManager.default.moveItem(at: dosya, to: hedef)
+        return (hedef.lastPathComponent, yer)
+    }
+
+    static func benzersiz(_ klasor: URL, _ ad: String) -> URL {
+        let kok = (ad as NSString).deletingPathExtension, uz = (ad as NSString).pathExtension
+        var aday = klasor.appendingPathComponent(ad)
+        var i = 1
+        while FileManager.default.fileExists(atPath: aday.path) {
+            aday = klasor.appendingPathComponent(uz.isEmpty ? "\(kok) (\(i))" : "\(kok) (\(i)).\(uz)")
+            i += 1
+        }
+        return aday
+    }
+
+    /// Kalıcı değil, geçici sorun: bağlantı, bilgisayardaki program kapalı (Tailscale 502 verir) vb.
+    static func geciciMi(_ kod: Int) -> Bool { kod == 0 || kod == 408 || (kod >= 500 && kod != 507) }
+
+    static func neden(_ kod: Int, _ mesaj: String) -> String {
+        [502, 503, 504].contains(kod) ? "Bilgisayardaki Dosya Aktar yanıt vermiyor" : kod == 0 ? "Bağlantı koptu" : mesaj
+    }
+}
+
+struct YuklemeYaniti: Decodable {
+    let konum: Int64
+    let ad: String?
+    let sha256: String?
+}
+
+extension Aktarim: URLSessionDataDelegate, URLSessionDownloadDelegate {
+    func urlSession(_ s: URLSession, task: URLSessionTask, didSendBodyData _: Int64, totalBytesSent: Int64,
+                    totalBytesExpectedToSend: Int64) {
+        guard let g = kayit[task.taskIdentifier] else { return }
+        ilerle(g, g.konum + totalBytesSent, max(g.boyut, g.konum + totalBytesExpectedToSend))
+    }
+
+    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard let g = kayit[downloadTask.taskIdentifier], !g.sorgu else { return }
+        ilerle(g, totalBytesWritten, totalBytesExpectedToWrite)
+    }
+
+    func urlSession(_ s: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) {
+        guard let g = kayit[task.taskIdentifier] else { return }
+        guncelle(g.kimlik, kaydet: false) { $0.yazi = "Bağlantı bekleniyor" }
+    }
+
+    private func ilerle(_ g: Gorev, _ n: Int64, _ toplam: Int64) {
+        hareket()
+        guard toplam > 0 else { return }
+        let oran = (Double(n) / Double(toplam) * 100).rounded() / 100 // %1 adım: ekran boşuna çizilmez
+        guncelle(g.kimlik, kaydet: false) { $0.oran = oran; $0.yazi = g.tur == .gonder ? "Gönderiliyor" : "Alınıyor" }
+    }
+
+    func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        yanitlar[dataTask.taskIdentifier, default: Data()].append(data)
+    }
+
+    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo yer: URL) {
+        guard let h = downloadTask.response as? HTTPURLResponse else { return }
+        let g = kayit[downloadTask.taskIdentifier] ?? Self.gorev(downloadTask)
+        if (200..<300).contains(h.statusCode), g?.sorgu != true {
+            // Fotoğraflar türü uzantıdan anlar: geçici dosya asıl uzantıyı taşır
+            let hedef = Self.gelen.appendingPathComponent(UUID().uuidString).appendingPathExtension(((g?.ad ?? "") as NSString).pathExtension)
+            guard (try? FileManager.default.moveItem(at: yer, to: hedef)) != nil else { return }
+            inenler[downloadTask.taskIdentifier] = (hedef, h.value(forHTTPHeaderField: "X-SHA256"),
+                                                    h.value(forHTTPHeaderField: "X-Tarih").flatMap(Double.init))
+        } else {
+            yanitlar[downloadTask.taskIdentifier] = try? Data(contentsOf: yer) // hata yazısı ya da "nerede kaldı" cevabı
+        }
+    }
+
+    func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError hata: Error?) {
+        let bilinen = kayit.removeValue(forKey: task.taskIdentifier)
+        guard var g = bilinen ?? Self.gorev(task) else { return }
+        let yanit = yanitlar.removeValue(forKey: task.taskIdentifier)
+        let inen = inenler.removeValue(forKey: task.taskIdentifier)
+        if canli[g.kimlik] == task.taskIdentifier {
+            canli[g.kimlik] = nil
+        } else if bilinen == nil {
+            if canli[g.kimlik] != nil || satir(g.kimlik)?.bitti == true || yerelIs.contains(g.kimlik) {
+                // Önceki açılıştan kalma haber: iş zaten yeniden başladı ya da bitti
+                if let inen { try? FileManager.default.removeItem(at: inen.0) }
+                return siradakiler()
+            }
+            satirlariEkle([g]) // uygulama arka planda yeniden açıldı, liste henüz yüklenmedi
+        }
+        let kod = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        let mesaj = yanit.flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty || $0.count > 300 ? nil : $0 } ?? "Hata \(kod)"
+
+        if let e = hata as NSError? {
+            if e.code == NSURLErrorCancelled, durdurulan.remove(g.kimlik) != nil { return bitir(g, hata: "Durduruldu") }
+            // İndirme ilerledi ve kaldığı yerden sürecek: hak yenilenir (gönderimde bilgisayardaki konum ilerleyince)
+            if g.tur == .al, e.userInfo[NSURLSessionDownloadTaskResumeData] != nil, task.countOfBytesReceived > 1 << 20 { g.deneme = 0 }
+            // Kopan bağlantı ya da iOS'un iptali (uygulama kapatıldı): kaldığı yerden sürer
+            let kapandi = e.code == NSURLErrorCancelled
+            return tekrar(g, devam: e.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
+                          kapandi ? "Yarım kaldı" : "Bağlantı koptu", yazi: kapandi ? "Kaldığı yerden sürecek" : nil)
+        }
+        if kod == 401 {
+            pinGerekli = true
+            return bitir(g, hata: "PIN gerekli")
+        }
+        switch g.tur {
+        case .gonder where g.sorgu:
+            guard kod == 200, let y = yanit, let j = try? JSONDecoder().decode(YuklemeYaniti.self, from: y) else {
+                return olmadi(g, kod, mesaj)
+            }
+            if let ad = j.ad, j.sha256 == g.sha { return bitir(g, hata: nil, ad: ad) } // önceden tamamlanmış, cevabı kaybolmuş
+            if j.konum > g.konum { g.deneme = 0 } // bilgisayara yeni kısım ulaşmış: hak yenilenir
+            devamEt(g, j.konum)
+        case .gonder:
+            if kod == 409 { return tekrar(g, "Bilgisayarla eşleniyor") }
+            if kod == 422 { return bozukGeldi(g) }
+            guard kod == 200, let y = yanit, let j = try? JSONDecoder().decode(YuklemeYaniti.self, from: y) else {
+                return olmadi(g, kod, mesaj)
+            }
+            if let ad = j.ad { return j.sha256 == g.sha ? bitir(g, hata: nil, ad: ad) : tekrar(g, "Bilgisayarla eşleniyor") }
+            guard j.konum > g.konum else { return tekrar(g, "Bilgisayarla eşleniyor") }
+            g.deneme = 0
+            devamEt(g, j.konum) // bu dilim alındı, sıradaki
+        case .al:
+            guard let inen else {
+                return (200..<300).contains(kod) ? tekrar(g, "Telefona yazılamadı") : olmadi(g, kod, mesaj)
+            }
+            g.inen = inen.0.lastPathComponent
+            g.sha = inen.1
+            g.tarih = inen.2
+            dogrulaVeYerlestir(g)
+        }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        DispatchQueue.main.async {
+            self.kaydet()
+            self.arkaPlanBitti?()
+            self.arkaPlanBitti = nil
+        }
+    }
+}

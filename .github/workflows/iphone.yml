@@ -1,0 +1,57 @@
+# Dosya Aktar iPhone uygulaması: Mac'te derlenir, sanal iPhone'da gerçek aktar.py'ye karşı denenir,
+# imzasız .ipa üretilir (Signulous imzalar). Çıktı: "iphone" (şifreli ipa + ekran görüntüleri + test sonuçları).
+# Depo herkese açık: bilgisayarın adresi depoda yazmaz, gizli ayardan gelir; .ipa şifreli yüklenir (içinde adres var).
+name: iphone
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: "Mac türü (ARM Mac'ler doluysa: macos-15-intel)"
+        default: macos-latest
+jobs:
+  derle:
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
+    timeout-minutes: 45
+    env:
+      SUNUCU: ${{ secrets.SUNUCU }}       # bilgisayarın Tailscale adı
+      IPA_SIFRE: ${{ secrets.IPA_SIFRE }} # .ipa şifresi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: En yeni Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); [ -n "$X" ] && sudo xcode-select -s "$X"; xcodebuild -version
+      - name: Xcode projesi
+        run: brew install xcodegen && cd ios && xcodegen generate
+      - name: Sanal iPhone için sahte bilgisayar adı
+        run: grep -q __SUNUCU__ ios/DosyaAktar/Sunucu.swift && perl -pi -e 's/__SUNUCU__/bilgisayar.deneme.test/g' ios/DosyaAktar/Sunucu.swift
+      - name: Sanal iPhone'da dene
+        run: bash ios/araclar/sanal-deneme.sh
+      - name: Telefon için gerçek adres
+        if: env.SUNUCU != '' && env.IPA_SIFRE != ''
+        run: |
+          git checkout ios/DosyaAktar/Sunucu.swift
+          grep -q __SUNUCU__ ios/DosyaAktar/Sunucu.swift && perl -pi -e 's/__SUNUCU__/$ENV{SUNUCU}/g' ios/DosyaAktar/Sunucu.swift
+      - name: Telefon için derle (imzasız, şifreli .ipa)
+        if: env.SUNUCU != '' && env.IPA_SIFRE != ''
+        run: |
+          xcodebuild -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/cihaz CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build -quiet
+          mkdir -p cikti/Payload
+          cp -R build/cihaz/Build/Products/Release-iphoneos/DosyaAktar.app cikti/Payload/
+          S=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" cikti/Payload/DosyaAktar.app/Info.plist)
+          N=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" cikti/Payload/DosyaAktar.app/Info.plist)
+          cd cikti && zip -qry "DosyaAktar.ipa" Payload && rm -rf Payload
+          # açmak: openssl enc -d -aes-256-cbc -pbkdf2 -in DosyaAktar.ipa.sifreli -out DosyaAktar.ipa -pass file:.ipa-sifre
+          "$(brew --prefix openssl@3)/bin/openssl" enc -aes-256-cbc -pbkdf2 -salt -in DosyaAktar.ipa -out DosyaAktar.ipa.sifreli -pass env:IPA_SIFRE
+          rm DosyaAktar.ipa && ls -la
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone
+          path: |
+            cikti/
+            deneme/

@@ -1,0 +1,129 @@
+import CryptoKit
+import Foundation
+import Photos
+
+/// SHA-256: gönderilen ve alınan her dosya bununla karşılaştırılır (1 bayt bile farklıysa kabul edilmez).
+enum Ozet {
+    static func hex(_ d: SHA256.Digest) -> String { d.map { String(format: "%02x", $0) }.joined() }
+
+    static func dosya(_ url: URL) throws -> String {
+        let h = try FileHandle(forReadingFrom: url)
+        defer { try? h.close() }
+        var s = SHA256()
+        while true {
+            let d = try autoreleasepool { try h.read(upToCount: 4 << 20) } ?? Data()
+            if d.isEmpty { break }
+            s.update(data: d)
+        }
+        return hex(s.finalize())
+    }
+
+    /// Kopyalarken aynı anda özet çıkarır: dosya bir kez okunur (daha az ısınma).
+    static func kopyala(_ kaynak: URL, _ hedef: URL) throws -> String {
+        let oku = try FileHandle(forReadingFrom: kaynak)
+        defer { try? oku.close() }
+        FileManager.default.createFile(atPath: hedef.path, contents: nil)
+        let yaz = try FileHandle(forWritingTo: hedef)
+        defer { try? yaz.close() }
+        var s = SHA256()
+        while true {
+            let d = try autoreleasepool { try oku.read(upToCount: 4 << 20) } ?? Data()
+            if d.isEmpty { break }
+            s.update(data: d)
+            try yaz.write(contentsOf: d)
+        }
+        return hex(s.finalize())
+    }
+}
+
+enum Fotograf {
+    /// Fotoğraflar'daki asıl dosyalar: çekilen fotoğraf/video, Canlı Fotoğraf'ın videosu, RAW+JPEG'in ikincisi,
+    /// düzenlendiyse düzenlenmiş hâli. Hiçbiri yeniden kodlanmaz; Fotoğraflar'da nasıl duruyorsa öyle gider.
+    static let alinacak: [PHAssetResourceType] = [.photo, .video, .audio, .alternatePhoto, .pairedVideo,
+                                                  .fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo]
+
+    static func kaynaklar(_ varlik: PHAsset) -> [(PHAssetResource, String)] {
+        let hepsi = PHAssetResource.assetResources(for: varlik).filter { alinacak.contains($0.type) }
+        let duzenli: [PHAssetResourceType] = [.fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo]
+        let asil = hepsi.first { $0.type == .photo || $0.type == .video }?.originalFilename ?? "dosya"
+        return hepsi.map { k in
+            guard duzenli.contains(k.type) else { return (k, k.originalFilename) }
+            // Düzenlenmiş hâlin adı Apple'ın kendi dışa aktarmasındaki gibi: IMG_1234.HEIC → IMG_E1234.HEIC
+            let ust = (k.type == .fullSizePairedVideo ? hepsi.first { $0.type == .pairedVideo }?.originalFilename : nil) ?? asil
+            var kok = (ust as NSString).deletingPathExtension
+            kok = kok.hasPrefix("IMG_") ? "IMG_E" + String(kok.dropFirst(4)) : kok + "-duzenlenmis"
+            let uzanti = (k.originalFilename as NSString).pathExtension
+            return (k, uzanti.isEmpty ? kok : kok + "." + uzanti)
+        }
+    }
+
+    // Süren dışarı alma (sırayla, en çok bir tane): Durdur'a basılınca iptal edilir, iCloud'dan inen video beklenmez
+    private static let kilit = NSLock()
+    private static var suren: (sahip: ObjectIdentifier, istek: PHAssetResourceDataRequestID, bitir: (Error?) -> Void)?
+
+    static func iptal() {
+        kilit.lock()
+        let s = suren
+        suren = nil
+        kilit.unlock()
+        guard let s else { return }
+        PHAssetResourceManager.default().cancelDataRequest(s.istek)
+        s.bitir(CancellationError()) // Fotoğraflar iptal haberini vermese de sıradakiler takılmasın
+    }
+
+    /// Fotoğraflar'dan bayt bayt dışarı alır, yazarken özetini çıkarır. iCloud'daysa aslını indirir.
+    static func disariAktar(_ kaynak: PHAssetResource, klasor: URL) async throws -> (URL, String) {
+        let hedef = klasor.appendingPathComponent(UUID().uuidString)
+        FileManager.default.createFile(atPath: hedef.path, contents: nil)
+        let yaz = try FileHandle(forWritingTo: hedef)
+        final class Durum { var ozet = SHA256(); var hata: Error?; var bitti = false }
+        let d = Durum()
+        let ayar = PHAssetResourceRequestOptions()
+        ayar.isNetworkAccessAllowed = true
+        do {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                let bitir: (Error?) -> Void = { e in // devam en çok bir kez: iptal ya da Fotoğraflar'ın haberi
+                    kilit.lock()
+                    let ilk = !d.bitti
+                    d.bitti = true
+                    if suren?.sahip == ObjectIdentifier(d) { suren = nil }
+                    kilit.unlock()
+                    guard ilk else { return }
+                    if let e { c.resume(throwing: e) } else { c.resume() }
+                }
+                let istek = PHAssetResourceManager.default().requestData(for: kaynak, options: ayar, dataReceivedHandler: { veri in
+                    guard d.hata == nil else { return }
+                    do { try yaz.write(contentsOf: veri); d.ozet.update(data: veri) } catch { d.hata = error }
+                }, completionHandler: { e in
+                    try? yaz.close()
+                    bitir(e ?? d.hata)
+                })
+                kilit.lock()
+                if !d.bitti { suren = (ObjectIdentifier(d), istek, bitir) }
+                kilit.unlock()
+            }
+        } catch {
+            try? yaz.close()
+            try? FileManager.default.removeItem(at: hedef)
+            throw error
+        }
+        return (hedef, Ozet.hex(d.ozet.finalize()))
+    }
+
+    /// Dosyayı Fotoğraflar'a olduğu gibi ekler (yeniden kodlanmaz), adı korunur. tasi: dosya kopyalanmaz, taşınır.
+    /// Döner: yeni öğenin kimliği.
+    @discardableResult
+    static func kaydet(_ dosya: URL, ad: String, video: Bool, tasi: Bool = false) async throws -> String? {
+        final class Kutu { var kimlik: String? }
+        let k = Kutu()
+        try await PHPhotoLibrary.shared().performChanges {
+            let r = PHAssetCreationRequest.forAsset()
+            let o = PHAssetResourceCreationOptions()
+            o.originalFilename = ad
+            o.shouldMoveFile = tasi
+            r.addResource(with: video ? .video : .photo, fileURL: dosya, options: o)
+            k.kimlik = r.placeholderForCreatedAsset?.localIdentifier
+        }
+        return k.kimlik
+    }
+}

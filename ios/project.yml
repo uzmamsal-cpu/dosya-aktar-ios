@@ -1,0 +1,71 @@
+# XcodeGen: bulutta (GitHub Actions, Mac) `xcodegen generate` ile Xcode projesine çevrilir.
+name: DosyaAktar
+options:
+  bundleIdPrefix: com.dosyaaktar
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+targets:
+  DosyaAktar:
+    type: application
+    platform: iOS
+    sources: [DosyaAktar]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dosyaaktar.app
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: DosyaAktar/Info.plist
+      properties:
+        CFBundleDisplayName: Dosya Aktar
+        CFBundleDevelopmentRegion: tr
+        CFBundleShortVersionString: "1.3"
+        CFBundleVersion: "7"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryUsageDescription: Seçtiğin fotoğraf ve videoları bilgisayara aslı gibi göndermek için.
+        NSPhotoLibraryAddUsageDescription: Bilgisayardan aldığın fotoğraf ve videoları Fotoğraflar'a eklemek için.
+  DosyaAktarTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [DosyaAktarTests]
+    dependencies:
+      - target: DosyaAktar
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.dosyaaktar.app.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/DosyaAktar.app/DosyaAktar"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  DosyaAktarUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [DosyaAktarUITests]
+    dependencies:
+      - target: DosyaAktar
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.dosyaaktar.app.uitests
+        TEST_TARGET_NAME: DosyaAktar
+schemes:
+  DosyaAktar:
+    build:
+      targets:
+        DosyaAktar: all
+        DosyaAktarTests: [test]
+        DosyaAktarUITests: [test]
+    test:
+      config: Debug
+      targets: [DosyaAktarTests, DosyaAktarUITests]
