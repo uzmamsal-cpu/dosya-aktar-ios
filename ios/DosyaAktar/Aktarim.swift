@@ -204,10 +204,34 @@ final class Aktarim: NSObject, ObservableObject {
     }
 
     /// Telefonda yer bitti mi, yoksa dosya mı okunamadı: kullanıcıya doğru yazı.
-    static func okumaHatasi(_ error: Error) -> String {
-        let e = error as NSError
-        return e.code == NSFileWriteOutOfSpaceError || (e.domain == NSPOSIXErrorDomain && e.code == Int(ENOSPC))
-            ? "Telefonda yer kalmadı" : "Dosya okunamadı"
+    static func okumaHatasi(_ error: Error) -> String { yerHatasi(error as NSError) ? "Telefonda yer kalmadı" : "Dosya okunamadı" }
+
+    static func yerHatasi(_ e: NSError) -> Bool {
+        if (e.domain == NSCocoaErrorDomain && e.code == NSFileWriteOutOfSpaceError) || (e.domain == NSPOSIXErrorDomain && e.code == Int(ENOSPC)) {
+            return true
+        }
+        if let alt = e.userInfo[NSUnderlyingErrorKey] as? NSError, yerHatasi(alt) { return true }
+        if e.domain == NSURLErrorDomain && [NSURLErrorCannotCreateFile, NSURLErrorCannotWriteToFile].contains(e.code) {
+            let bos = (try? URL(fileURLWithPath: NSTemporaryDirectory())
+                .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? nil
+            return (bos ?? .max) < 50 << 20
+        }
+        return false
+    }
+
+    /// İşin çerezi şimdiki oturumunki değilse (arada PIN yeniden girildi) 401 yeni oturumu düşürmemeli.
+    static func eskiOturum(_ cerez: String?, simdiki: String?) -> Bool {
+        guard let simdiki else { return false }
+        return cerez != "oturum=\(simdiki)"
+    }
+
+    /// Bilgisayardan al; olmazsa (klasör çok büyük, bağlantı yok) hangi ekranda olunursa olunsun söylenir.
+    func alVeUyar(_ ogeler: [Oge], fotograflara: Bool) async {
+        do { try await al(ogeler, fotograflara: fotograflara) } catch {
+            await MainActor.run {
+                if case SunucuHatasi.pinGerekli = error { pinGerekli = true } else { uyari = error.localizedDescription }
+            }
+        }
     }
 
     /// Geçmiş dosyası en çok saniyede bir yazılır (ilerleme yüzdesi yazdırmaz: boşuna ısınmasın).
@@ -218,7 +242,9 @@ final class Aktarim: NSObject, ObservableObject {
         guard gecmis != nil, !kayitBekliyor else { return }
         kayitBekliyor = true
         let arka = ArkaPlan("kayit") // kilitli telefonda iOS uygulamayı kayıttan önce uyutmasın (biten iş yeniden inmesin)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.kayitAraligi(satirlar.count)) { self.kaydet(); arka.bitir() }
+        // arka planda iOS uygulamayı her an uyutabilir: aralık uzatılmaz (biten iş yeniden inip "ad (1)" olmasın)
+        let aralik = UIApplication.shared.applicationState == .active ? Self.kayitAraligi(satirlar.count) : 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + aralik) { self.kaydet(); arka.bitir() }
     }
 
     func kaydet() {
@@ -337,7 +363,19 @@ final class Aktarim: NSObject, ObservableObject {
         } else if !g.kaynak.isEmpty && FileManager.default.fileExists(atPath: dosya.path) {
             g.sorgu = true
             sirayaKoy(g)
-        } else if g.varlik != nil {
+        } else if g.sha != nil {
+            g.sorgu = true // telefondaki kopya yok: belki gitmişti (cevap/geçmiş kaybolmuş), önce bilgisayara sorulur
+            sirayaKoy(g)
+        } else {
+            kaynakYok(g)
+        }
+    }
+
+    /// Gönderilecek kopya telefonda yok ve bilgisayarda da tamamı yok: Fotoğraflar'dan geleni yeniden hazırlanır.
+    private func kaynakYok(_ g: Gorev) {
+        var g = g
+        g.sorgu = false
+        if g.varlik != nil {
             g.kaynak = ""
             guncelle(g.kimlik) { $0.gorev = g; $0.bitti = false; $0.hatali = false; $0.yazi = "Hazırlanacak" }
             hazirlanacak.append(g)
@@ -787,11 +825,15 @@ extension Aktarim: URLSessionDataDelegate, URLSessionDownloadDelegate {
             // İndirme ilerledi ve kaldığı yerden sürecek: hak yenilenir (gönderimde bilgisayardaki konum ilerleyince)
             if g.tur == .al, e.userInfo[NSURLSessionDownloadTaskResumeData] != nil, task.countOfBytesReceived > 1 << 20 { g.deneme = 0 }
             // Kopan bağlantı ya da iOS'un iptali (uygulama kapatıldı): kaldığı yerden sürer
+            if g.tur == .al, Self.yerHatasi(e) { return bitir(g, hata: "Telefonda yer kalmadı") } // denemek boşuna
             let kapandi = e.code == NSURLErrorCancelled
             return tekrar(g, devam: e.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
                           kapandi ? "Yarım kaldı" : "Bağlantı koptu", yazi: kapandi ? "Kaldığı yerden sürecek" : nil)
         }
         if kod == 401 {
+            if Self.eskiOturum(task.originalRequest?.value(forHTTPHeaderField: "Cookie"), simdiki: Sunucu.shared.oturum) {
+                return surdur(g) // PIN yeniden girilmiş; bu, eski oturumla başlamış işin cevabı
+            }
             pinGerekli = true
             return bitir(g, hata: "PIN gerekli")
         }
@@ -801,6 +843,9 @@ extension Aktarim: URLSessionDataDelegate, URLSessionDownloadDelegate {
                 return olmadi(g, kod, mesaj)
             }
             if let ad = j.ad, j.sha256 == g.sha { return bitir(g, hata: nil, ad: ad) } // önceden tamamlanmış, cevabı kaybolmuş
+            if g.kaynak.isEmpty || !FileManager.default.fileExists(atPath: Self.giden.appendingPathComponent(g.kaynak).path) {
+                return kaynakYok(g)
+            }
             if j.konum > g.konum { g.deneme = 0 } // bilgisayara yeni kısım ulaşmış: hak yenilenir
             devamEt(g, j.konum)
         case .gonder:

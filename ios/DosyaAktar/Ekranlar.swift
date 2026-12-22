@@ -216,7 +216,7 @@ struct KlasorEkrani: View {
         }
         Task {
             if medya { _ = await PHPhotoLibrary.requestAuthorization(for: .addOnly) }
-            do { try await Aktarim.shared.al(ogeler, fotograflara: true) } catch { hataGoster(error) }
+            await Aktarim.shared.alVeUyar(ogeler, fotograflara: true)
         }
     }
 
@@ -260,11 +260,13 @@ struct AktarimCubugu: View {
         if !a.satirlar.isEmpty {
             Button { acik = true } label: {
                 HStack(spacing: 10) {
+                    let eksik = hatali > 0 || a.uyari != nil // uyarı (alınamayan öğe) varken "hepsi" denmez
                     Image(systemName: !suren.isEmpty ? "arrow.up.arrow.down.circle"
-                          : hatali > 0 ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
-                        .foregroundStyle(!suren.isEmpty ? Color.blue : hatali > 0 ? Color.orange : Color.green)
+                          : eksik ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
+                        .foregroundStyle(!suren.isEmpty ? Color.blue : eksik ? Color.orange : Color.green)
                     Text(!suren.isEmpty ? "\(suren.count) aktarım sürüyor" + (hatali > 0 ? " · \(hatali) olmadı" : "")
-                         : hatali > 0 ? "\(hatali) aktarım olmadı" : "Hepsi birebir doğrulandı")
+                         : hatali > 0 ? "\(hatali) aktarım olmadı" : a.uyari ?? "Hepsi birebir doğrulandı")
+                        .lineLimit(1)
                     Spacer()
                     if !suren.isEmpty {
                         ProgressView(value: suren.map(\.oran).reduce(0, +) / Double(suren.count)).frame(width: 90)

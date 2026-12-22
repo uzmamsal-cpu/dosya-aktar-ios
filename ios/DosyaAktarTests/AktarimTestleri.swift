@@ -192,8 +192,59 @@ final class AktarimTestleri: XCTestCase {
         try veri.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("olcum.json"), options: .atomic)
         print("OLCUM gecmis 20000 satir: \(Int(Date().timeIntervalSince(bas) * 1000)) ms, \(veri.count / 1024) KB")
         XCTAssertEqual(Aktarim.kayitAraligi(100), 1)
+        XCTAssertEqual(Aktarim.kayitAraligi(2000), 1)
+        XCTAssertEqual(Aktarim.kayitAraligi(4000), 2)
         XCTAssertEqual(Aktarim.kayitAraligi(20_000), 10)
         XCTAssertEqual(Aktarim.kayitAraligi(500_000), 30)
+    }
+
+    /// Yer bitince doğru yazı; eski oturumun cevabı yeni oturumu düşürmez.
+    func testHataEslemeleri() {
+        let yer = "Telefonda yer kalmadı"
+        XCTAssertEqual(Aktarim.okumaHatasi(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))), yer)
+        XCTAssertEqual(Aktarim.okumaHatasi(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)), yer)
+        let sarili = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
+                             userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])
+        XCTAssertEqual(Aktarim.okumaHatasi(sarili), yer)
+        XCTAssertEqual(Aktarim.okumaHatasi(NSError(domain: NSPOSIXErrorDomain, code: Int(EISDIR))), "Dosya okunamadı")
+        XCTAssertFalse(Aktarim.yerHatasi(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotWriteToFile))) // yer bol
+        XCTAssertTrue(Aktarim.eskiOturum("oturum=eski", simdiki: "yeni"))
+        XCTAssertFalse(Aktarim.eskiOturum("oturum=yeni", simdiki: "yeni"))
+        XCTAssertFalse(Aktarim.eskiOturum("oturum=eski", simdiki: nil)) // oturum yok: PIN sorulur
+    }
+
+    /// Klasör alınamazsa (yok, çok büyük) uyarı ekrandan bağımsız kalır.
+    func testAlinamayanKlasorUyarir() async throws {
+        let a = Aktarim(ayar: .default)
+        await a.alVeUyar([Oge(ad: "yok", yol: klasor + "/boyle-klasor-yok", klasor: true, boyut: nil, tarih: nil)], fotograflara: false)
+        let uyari = await MainActor.run { a.uyari }
+        XCTAssertNotNil(uyari)
+        let satir = await MainActor.run { a.satirlar.count }
+        XCTAssertEqual(satir, 0)
+    }
+
+    /// Gitmiş ama geçmişe "bitti" yazılamamış gönderim (çökme): açılınca yeniden gönderilmez, hatalı da görünmez.
+    func testGitmisGonderimCokmedenSonraTamamlanir() async throws {
+        let veri = Self.ornek(333_333)
+        let url = Aktarim.giden.appendingPathComponent(UUID().uuidString)
+        try veri.write(to: url)
+        let sha = try Ozet.dosya(url)
+        let ad = UUID().uuidString + ".bin"
+        let a = Aktarim(ayar: .default)
+        await MainActor.run { a.gonder(dosya: url, ad: ad, sha: sha, tarih: nil, pcKlasor: klasor) }
+        let s = try await bitmesini(a, 1)
+        XCTAssertFalse(s[0].hatali, s[0].yazi)
+        try? FileManager.default.removeItem(at: url)
+        var g = s[0].gorev // geçmişte bitmemiş, Giden'deki kopya silinmiş hâli
+        g.sorgu = false
+        let dosya = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        try JSONEncoder().encode([Satir(gorev: g, ad: g.ad)]).write(to: dosya)
+        let b = await MainActor.run { Aktarim(ayar: .default, gecmis: dosya) }
+        let s2 = try await bitmesini(b, 1)
+        XCTAssertFalse(s2[0].hatali, s2[0].yazi)
+        XCTAssertEqual(s2[0].ad, ad)
+        let l = try await Sunucu.shared.liste(klasor)
+        XCTAssertEqual(l.ogeler.filter { $0.ad.hasPrefix((ad as NSString).deletingPathExtension) }.count, 1, "ikinci kopya oluştu")
     }
 
     /// Olmayan aktarım "Yeniden dene" ile tamamlanır.
