@@ -97,7 +97,8 @@ final class OnizlemeTesti: XCTestCase {
     /// (hızlı kaydırma fazla gidince satır yarı saydam başlığın altında kalıp dokunuş başlığa gidiyordu).
     func satiraDokun(_ app: XCUIApplication, _ satir: XCUIElement) {
         let liste = app.collectionViews.firstMatch
-        for _ in 0..<12 where !satir.exists { liste.swipeUp(velocity: .slow); sleep(1) }
+        for _ in 0..<8 where !satir.exists { liste.swipeUp(velocity: .slow); sleep(1) }
+        for _ in 0..<16 where !satir.exists { liste.swipeDown(velocity: .slow); sleep(1) } // satır yukarıda kalmış olabilir
         XCTAssertTrue(satir.exists, "satır listede yok")
         let ust = app.navigationBars.firstMatch.frame.maxY + 8
         let gonder = app.buttons["Telefondan gönder"]
