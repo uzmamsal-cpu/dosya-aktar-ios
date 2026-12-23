@@ -924,10 +924,15 @@ class Isleyici(BaseHTTPRequestHandler):
             boyut = max(32, min(2048, int(q.get("boyut", "256"))))
         except ValueError:
             raise Hata(400, "Geçersiz boyut")
-        with _onizleme_sirasi:
+        # takılan bir küçük resim eklentisi sırayı tutarsa istekler sonsuza dek birikmesin
+        if not _onizleme_sirasi.acquire(timeout=30):
+            raise Hata(404, "Önizleme yok")
+        try:
             if self._istemci_gitti():  # sırayı beklerken telefon vazgeçti (kaydırıp geçti): boşuna çözülmesin
                 raise ConnectionError("istemci gitti")
             jpeg = onizleme(yol, boyut)
+        finally:
+            _onizleme_sirasi.release()
         if not jpeg:
             raise Hata(404, "Önizleme yok")
         self._gonder(200, jpeg, "image/jpeg")
