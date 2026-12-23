@@ -57,7 +57,9 @@ jobs:
         with:
           name: iphone
           retention-days: 7 # depo herkese açık: çıktılar uzun durmasın
+          # şifresiz .ipa (içinde adres var) hiç yüklenmez; şifreleme düşerse yalnız iş kırmızı olur
           path: |
             cikti/
+            !cikti/**/*.ipa
             deneme/
             !deneme/*.xcresult
