@@ -32,6 +32,9 @@ class Temel(unittest.TestCase):
         p = mock.patch.object(aktar, "YAZMA_YASAK", yasak)
         p.start()
         self.addCleanup(p.stop)
+        v = mock.patch.object(aktar, "VERI", os.path.join(self.tmp.name, "veri"))  # hata.log gerçek veri klasörüne yazılmasın
+        v.start()
+        self.addCleanup(v.stop)
         os.makedirs(os.path.join(self.kok, "alt klasör"))
         with open(os.path.join(self.kok, "ş.txt"), "w", encoding="utf-8") as f:
             f.write("merhaba")
@@ -309,6 +312,40 @@ class Aktarma(Temel):
             self.assertEqual(self.yukle(c, "authorized_keys", b"kotu", klasor=os.path.join(self.kok, ".ssh"))[0], 403)
             self.assertEqual(self.yukle(c, "iyi.txt", b"iyi", klasor=os.path.join(self.kok, "alt klasör"))[0], 200)
             self.assertEqual(self.yukle(c, "normal.txt", b"iyi")[0], 200)
+
+    def test_bozuk_ayar_kalici_kilit_olmaz(self):
+        for bozuk in (b"", b'{"pin": "ab', b"\0" * 200, b"[]"):
+            with open(self.depo.yol, "wb") as f:
+                f.write(bozuk)
+            self.assertEqual(self.istek("POST", "/api/giris", {"pin": "123456"})[0], 409, bozuk[:10])  # PIN belirlenmemiş
+            self.assertTrue(os.path.exists(self.depo.yol + ".bozuk"))
+            aktar.Depo(self.depo.yol).pin_koy("5678")  # PIN penceresi
+            self.giris("5678")
+        self.assertIn("ayar.json bozuk", open(os.path.join(aktar.VERI, "hata.log"), encoding="utf-8").read())
+
+    def test_ayar_iki_surecte_yazilinca_bozulmaz(self):
+        kod = ("import sys; sys.path.insert(0, sys.argv[1]); import aktar\n"
+               "for i in range(40): aktar.Depo(sys.argv[2]).pin_koy(str(1000 + i))")
+        alt = subprocess.Popen([sys.executable, "-c", kod, os.path.dirname(aktar.__file__), self.depo.yol],
+                               stderr=subprocess.PIPE, text=True)
+        hatalar = []
+        while alt.poll() is None:
+            try:
+                aktar.Depo(self.depo.yol).oturum_ac()
+            except Exception as e:
+                hatalar.append(repr(e))
+        self.assertEqual((alt.returncode, hatalar), (0, []), alt.stderr.read()[-600:])
+        with open(self.depo.yol, encoding="utf-8") as f:
+            self.assertIn("pin", json.load(f))
+        self.assertFalse([a for a in os.listdir(os.path.dirname(self.depo.yol)) if a.endswith(".tmp")])
+
+    def test_hata_kaydi_buyuyunce_dondurulur(self):
+        os.makedirs(aktar.VERI, exist_ok=True)
+        with open(os.path.join(aktar.VERI, "hata.log"), "wb") as f:
+            f.write(b"x" * ((1 << 20) + 10))
+        aktar._hata_yaz("yeni")
+        self.assertLess(os.path.getsize(os.path.join(aktar.VERI, "hata.log")), 1024)
+        self.assertTrue(os.path.exists(os.path.join(aktar.VERI, "hata.eski.log")))
 
     def test_parca_uzantili_ad_korunur(self):
         c = self.giris()

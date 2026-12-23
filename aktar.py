@@ -68,6 +68,22 @@ def _h(jeton):
     return hashlib.sha256(jeton.encode()).hexdigest()
 
 
+def _inatla(islev):
+    """Windows, yerine yazılmakta olan dosyayı o an açtırmaz/yerine yazdırmaz (PIN penceresi ayrı süreç): ~1 sn yeniden dener."""
+    for i in range(40):
+        try:
+            return islev()
+        except PermissionError:
+            if i == 39:
+                raise
+            time.sleep(0.025)
+
+
+def _json_oku(yol):
+    with open(yol, encoding="utf-8") as f:
+        return json.load(f)
+
+
 class Depo:
     """PIN özeti ve açık oturumlar (veri/ayar.json). PIN penceresi ayrı süreçte yazar; dosya değişince yeniden okunur."""
 
@@ -81,16 +97,31 @@ class Depo:
             self.d, self.zaman = {}, None
             return
         if z != self.zaman:
-            with open(self.yol, encoding="utf-8") as f:
-                self.d = json.load(f)
+            try:
+                self.d = _inatla(lambda: _json_oku(self.yol))
+                if not isinstance(self.d, dict):
+                    raise ValueError("ayar.json sözlük değil")
+            except ValueError:  # yarım/bozuk (elektrik kesildi): kalıcı kilit olmasın, PIN yeniden belirlenir
+                _hata_yaz("ayar.json bozuk: ayar.json.bozuk olarak saklandı, PIN yeniden belirlenmeli")
+                try:
+                    os.replace(self.yol, self.yol + ".bozuk")
+                except OSError:
+                    pass
+                self.d, z = {}, None
             self.zaman = z
 
     def _yaz(self):
         os.makedirs(os.path.dirname(self.yol), exist_ok=True)
-        gecici = self.yol + ".tmp"
+        gecici = f"{self.yol}.{os.getpid()}.tmp"  # PIN penceresi ayrı süreçte yazar: geçici dosyalar karışmasın
         with open(gecici, "w", encoding="utf-8") as f:
             json.dump(self.d, f)
-        os.replace(gecici, self.yol)
+            f.flush()
+            os.fsync(f.fileno())  # elektrik kesilirse yarım dosya kalmasın
+        try:
+            _inatla(lambda: os.replace(gecici, self.yol))
+        except OSError:
+            _sil(gecici)
+            raise
         self.zaman = os.stat(self.yol).st_mtime_ns
 
     def pin_var(self):
@@ -965,7 +996,10 @@ class Isleyici(BaseHTTPRequestHandler):
 def _hata_yaz(mesaj=None):
     try:
         os.makedirs(VERI, exist_ok=True)
-        with open(os.path.join(VERI, "hata.log"), "a", encoding="utf-8") as f:
+        kayit = os.path.join(VERI, "hata.log")
+        if os.path.exists(kayit) and os.path.getsize(kayit) > 1 << 20:  # sınırsız büyümesin
+            os.replace(kayit, os.path.join(VERI, "hata.eski.log"))
+        with open(kayit, "a", encoding="utf-8") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + (mesaj or traceback.format_exc()) + "\n")
     except OSError:
         pass
