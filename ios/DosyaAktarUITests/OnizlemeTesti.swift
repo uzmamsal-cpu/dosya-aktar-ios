@@ -47,9 +47,7 @@ final class OnizlemeTesti: XCTestCase {
         ekran(app, "8-pdf")
         // metin belgesi QuickLook'la
         app.buttons["Kapat"].tap()
-        let metin = app.staticTexts["not.txt"]
-        for _ in 0..<8 where !metin.exists || !metin.isHittable { app.swipeUp(); sleep(1) }
-        metin.tap()
+        satiraDokun(app, app.staticTexts["not.txt"])
         XCTAssertTrue(app.descendants(matching: .any)["belgeAcik"].waitForExistence(timeout: 20), "metin açılmadı")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Şantiye ölçüleri'")).firstMatch
             .waitForExistence(timeout: 5), "metnin içi görünmüyor")
@@ -61,10 +59,7 @@ final class OnizlemeTesti: XCTestCase {
             let satir = app.staticTexts[ad]
             XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 30))
             sleep(2)
-            for _ in 0..<10 where !satir.exists || !satir.isHittable { app.collectionViews.firstMatch.swipeUp(); sleep(1) }
-            let alt = app.buttons["Telefondan gönder"] // satır alttaki düğmenin altında kalmasın
-            for _ in 0..<4 where alt.exists && satir.frame.maxY > alt.frame.minY - 8 { app.collectionViews.firstMatch.swipeUp(); sleep(1) }
-            satir.tap()
+            satiraDokun(app, satir)
             let yazi = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", icerik)).firstMatch
             XCTAssertTrue(yazi.waitForExistence(timeout: 90), "\(ad) içeriği görünmedi")
             ekran(app, resim)
@@ -89,6 +84,26 @@ final class OnizlemeTesti: XCTestCase {
         XCTAssertTrue(app.staticTexts["Klasör"].waitForExistence(timeout: 20), "arama sonucu gelmedi")
         sleep(1)
         ekran(app, "13-arama")
+    }
+
+    /// Satırı üstteki başlığın ve alttaki düğmenin arasına getirip dokunur
+    /// (hızlı kaydırma fazla gidince satır yarı saydam başlığın altında kalıp dokunuş başlığa gidiyordu).
+    func satiraDokun(_ app: XCUIApplication, _ satir: XCUIElement) {
+        let liste = app.collectionViews.firstMatch
+        for _ in 0..<12 where !satir.exists { liste.swipeUp(velocity: .slow); sleep(1) }
+        XCTAssertTrue(satir.exists, "satır listede yok")
+        let ust = app.navigationBars.firstMatch.frame.maxY + 8
+        let gonder = app.buttons["Telefondan gönder"]
+        let alt = (gonder.exists ? gonder.frame.minY : app.frame.maxY) - 8
+        for _ in 0..<8 {
+            let f = satir.frame
+            let dy: CGFloat = f.minY < ust ? 180 : (f.maxY > alt ? -180 : 0) // artı: içerik aşağı iner
+            if dy == 0 { break }
+            let bas = liste.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            bas.press(forDuration: 0.05, thenDragTo: bas.withOffset(CGVector(dx: 0, dy: dy)))
+            sleep(1)
+        }
+        satir.tap()
     }
 
     func yenidenAc(_ app: XCUIApplication, klasor: Bool) {
