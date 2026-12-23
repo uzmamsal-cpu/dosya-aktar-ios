@@ -144,6 +144,10 @@ final class Aktarim: NSObject, ObservableObject {
         return u
     }
 
+    /// Telefonda hazırlanıp gönderilmeyi bekleyen kopyalar: çok video seçilince telefon dolmasın diye sınırlanır.
+    private var bekleyenBayt: Int64 { (sira + kayit.values).filter { $0.tur == .gonder }.reduce(0) { $0 + $1.boyut } }
+    static let bekleyenSiniri: Int64 = 2 << 30
+
     static func boyut(_ u: URL) -> Int64 {
         ((try? FileManager.default.attributesOfItem(atPath: u.path))?[.size] as? NSNumber)?.int64Value ?? 0
     }
@@ -368,6 +372,8 @@ final class Aktarim: NSObject, ObservableObject {
 
     func durdur() {
         kusak += 1
+        // "Durduruldu" hatalı sayılmaz: Yeni çekilenler tarihi ilerlemesin, kalanlar bir dahakinde yine sorulsun
+        UserDefaults.standard.removeObject(forKey: Fotograf.adayAnahtari)
         durdurulan.formUnion(satirlar.filter { !$0.bitti }.map(\.id))
         let bekleyen = sira + hazirlanacak
         sira.removeAll()
@@ -479,6 +485,7 @@ final class Aktarim: NSObject, ObservableObject {
         if s != sicak { sicak = s } // her çağrıda ekran yeniden çizilmesin
         let sinir = sicak ? 2 : Self.ayniAnda // ısınınca yeni iş az başlar, soğuyunca (bildirimle) yine çoğalır
         while kayit.count < sinir, let g = sira.popLast() { baslat(g) }
+        hazirla() // gönderilen azaldıysa bekleyen fotoğraf hazırlığı sürer (yerelIs'i hepsiBitti'den önce doldurur)
         ekraniAyarla()
         if sira.isEmpty, kayit.isEmpty, yerelIs.isEmpty { hepsiBitti() }
     }
@@ -603,7 +610,7 @@ final class Aktarim: NSObject, ObservableObject {
     /// Sıradaki fotoğrafı Fotoğraflar'dan dışarı alır; bitince hemen gönderilir, sonra sıradaki.
     /// Uygulama kapanırsa kalanlar geçmişte "Hazırlanacak" durur, açılınca sürer.
     private func hazirla() {
-        guard !hazirlaniyor, !hazirlanacak.isEmpty else { return }
+        guard !hazirlaniyor, !hazirlanacak.isEmpty, bekleyenBayt < Self.bekleyenSiniri else { return }
         hazirlaniyor = true
         let g = hazirlanacak.removeFirst()
         yerelIs.insert(g.kimlik)
@@ -653,6 +660,10 @@ final class Aktarim: NSObject, ObservableObject {
         // hepsi baştan listede: kopyalarken uygulama kapanırsa sırası gelmeyenler sessizce kaybolmasın
         await MainActor.run { satirlariEkle(gorevler, yazi: "Hazırlanacak") }
         for (u, h) in zip(urller, gorevler) {
+            // gönderilmeyi bekleyenler sınırı aştıysa kopyalamadan önce biraz gönderilsin (telefon dolmasın)
+            while await MainActor.run(body: { kusak == k && bekleyenBayt >= Self.bekleyenSiniri }) {
+                try? await Task.sleep(for: .seconds(2))
+            }
             guard await MainActor.run(body: { kusak }) == k else { // Durdur: kalanlar hazırlanmaz
                 await MainActor.run { bitir(h, hata: "Durduruldu") }
                 continue
@@ -694,6 +705,8 @@ final class Aktarim: NSObject, ObservableObject {
     }
 
     private func baslat(_ g: Gorev, devam: Data? = nil, gecikme: TimeInterval = 0) {
+        // Durdur'dan sonra yolda kalan bir cevap (yeniden deneme) işi yeniden başlatmasın
+        if durdurulan.remove(g.kimlik) != nil { return bitir(g, hata: "Durduruldu") }
         var g = g
         if g.tur == .gonder && g.boyut == 0 { g.boyut = Self.boyut(Self.giden.appendingPathComponent(g.kaynak)) }
         if g.tur == .gonder && !g.sorgu && g.konum > 0
@@ -879,9 +892,16 @@ final class Aktarim: NSObject, ObservableObject {
         let parcalar = g.klasor.split(separator: "/").filter { $0 != ".." && $0 != "." }
         let klasor = parcalar.reduce(belgeler) { $0.appendingPathComponent(String($1), isDirectory: true) }
         try FileManager.default.createDirectory(at: klasor, withIntermediateDirectories: true)
-        let hedef = benzersiz(klasor, g.ad)
-        try FileManager.default.moveItem(at: dosya, to: hedef)
-        return (hedef.lastPathComponent, yer)
+        for _ in 0..<5 { // aynı adlı iki dosya aynı anda yerleşirse (ör. aramadan iki klasörden) biri bir sonraki adı alır
+            let hedef = benzersiz(klasor, g.ad)
+            do {
+                try FileManager.default.moveItem(at: dosya, to: hedef)
+                return (hedef.lastPathComponent, yer)
+            } catch CocoaError.fileWriteFileExists {
+                continue
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
     }
 
     static func benzersiz(_ klasor: URL, _ ad: String) -> URL {

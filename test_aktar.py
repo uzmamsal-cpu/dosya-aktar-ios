@@ -197,6 +197,18 @@ class Aktarma(Temel):
         kod, b, govde = self.istek("GET", "/api/indir?yol=" + quote(os.path.join(self.kok, "ş.txt")), cerez=c)
         self.assertEqual((kod, govde), (200, b"merhaba"))
         self.assertIn("filename*=UTF-8''%C5%9F.txt", b["Content-Disposition"])
+        if os.name == "nt":  # bir kısmı kilitli dosya: cevapsız kapanmaz, 403 döner
+            import msvcrt
+            yol = os.path.join(self.kok, "kilitli.bin")
+            with open(yol, "wb") as f:
+                f.write(b"x" * 100)
+            with open(yol, "r+b") as f:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 50)
+                try:
+                    self.assertEqual(self.istek("GET", "/api/indir?yol=" + quote(yol), cerez=c)[0], 403)
+                finally:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 50)
 
     def test_ozetsiz_yukleme_kabul_edilmez(self):
         c = self.giris()

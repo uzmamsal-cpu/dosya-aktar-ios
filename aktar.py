@@ -854,7 +854,10 @@ class Isleyici(BaseHTTPRequestHandler):
                     s.hatalar, s.kilit_bitis = 0, time.time() + KILIT_SN
                 raise Hata(403, "PIN yanlış")
             s.hatalar = 0
-        jeton = s.depo.oturum_ac()
+        try:
+            jeton = s.depo.oturum_ac()
+        except OSError:  # disk dolu / yazılamıyor: cevapsız kalmasın
+            raise Hata(507, YER_YOK)
         self._json({"tamam": True}, basliklar=[("Set-Cookie",
                    f"oturum={jeton}; Path=/; Max-Age={OTURUM_SN}; HttpOnly; Secure; SameSite=Strict")])
 
@@ -941,7 +944,10 @@ class Isleyici(BaseHTTPRequestHandler):
             raise Hata(403, "Dosya açılamıyor (başka programda açık olabilir)")
         with f:
             st = os.fstat(f.fileno())
-            ozet = dosya_ozeti(yol, st)
+            try:
+                ozet = dosya_ozeti(yol, st)
+            except OSError:  # bir kısmı başka programca kilitli: cevapsız kapanırsa telefon dakikalarca dener
+                raise Hata(403, "Dosya okunamıyor (başka programda açık olabilir)")
             if os.stat(yol).st_mtime_ns != st.st_mtime_ns:
                 raise Hata(409, "Dosya şu an değişiyor, biraz sonra deneyin")
             etiket, toplam = f'"{st.st_size:x}-{st.st_mtime_ns:x}"', st.st_size
@@ -1073,6 +1079,7 @@ class Isleyici(BaseHTTPRequestHandler):
         parca + konum + toplam verilirse bağlantı koptuğunda yazılan kısım kalır; telefon /api/yukle/durum
         ile nerede kaldığını sorup oradan sürdürür. X-Tarih: dosyanın asıl tarihi PC'deki dosyaya yazılır."""
         klasor, ad, parca, toplam, konum, beklenen = self._yukleme_bilgisi(q)
+        self.connection.settimeout(60)  # sessiz kopan yükleme parçayı 5 dk kilitlemesin; devamı durumla sürer
         kalici = parca is not None  # parçasız (tek seferde) gönderimde kopan yükleme silinir
         gecici = os.path.join(klasor, (parca or secrets.token_hex(16)) + PARCA)
         with _suren_kilidi:
