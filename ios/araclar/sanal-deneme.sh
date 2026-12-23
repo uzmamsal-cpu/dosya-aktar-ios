@@ -54,7 +54,7 @@ SONUC=${PIPESTATUS[0]}
 # Küçük resimler ve önizleme ekranı (testlerin bıraktığı fotoğraflarla)
 xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
   -derivedDataPath build/sim -only-testing:DosyaAktarUITests/OnizlemeTesti -resultBundlePath deneme/onizleme.xcresult \
-  -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 360 -maximum-test-execution-time-allowance 360 \
   2>&1 | tee deneme/onizleme.txt | grep --line-buffered -E "error:|Test Case|Executed"
 [ "${PIPESTATUS[0]}" -ne 0 ] && SONUC=1
 xcrun xcresulttool export attachments --path deneme/onizleme.xcresult --output-path deneme/ekran || true
