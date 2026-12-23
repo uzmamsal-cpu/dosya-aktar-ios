@@ -34,10 +34,15 @@ xcrun simctl install "$CIHAZ" build/sim/Build/Products/Debug-iphonesimulator/Dos
 xcrun simctl privacy "$CIHAZ" grant photos com.dosyaaktar.app
 xcrun simctl privacy "$CIHAZ" grant photos-add com.dosyaaktar.app
 # Yeni iOS'ta Fotoğraflar okuma izni simctl ile verilemiyor: arayüz denemesi izin penceresinde "Tam Erişim"e basar
-xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
-  -derivedDataPath build/sim -only-testing:DosyaAktarUITests/IzinTesti -resultBundlePath deneme/izin.xcresult \
-  -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
-  2>&1 | tee deneme/izin.txt | grep --line-buffered -E "error:|Test Case|Executed"
+# Bazen sınayıcı hiç açılmıyor (bulut aksaklığı): izin verilmeden fotoğraf testleri kırmızı olmasın, bir kez daha denenir
+for KAC in 1 2; do
+  xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
+    -derivedDataPath build/sim -only-testing:DosyaAktarUITests/IzinTesti -resultBundlePath deneme/izin$KAC.xcresult \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
+    2>&1 | tee deneme/izin.txt | grep --line-buffered -E "error:|Test Case|Executed"
+  grep -q "testFotograflarIzni\]' passed" deneme/izin.txt && break
+  echo "İzin denemesi olmadı ($KAC), yeniden"
+done
 
 # Takılan deneme en fazla 5 dk sürer (izin penceresi vb. yüzünden 45 dk beklenmesin)
 xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
