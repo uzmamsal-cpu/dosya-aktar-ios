@@ -23,6 +23,7 @@ Tailscale üzerinden çalışır; mobil veride de olur (bilgisayar açıkken).
 - **Telefondan gönder:** klasöre gir → Telefondan gönder (ilk ekranda: Masaüstü › Telefondan).
   Aynı adda dosya varsa üstüne yazmaz, "ad (1)" olur. Düzenlenmiş fotoğrafın yalnız düzenlenmiş hâli gider.
 - **Bilgisayardan telefona:** dosyaya sağ tık → Gönder → Telefon (Dosya Aktar). Telefonda uygulama açılınca kendiliğinden iner.
+- **Bakarken paylaş:** PDF, Word… açılınca altta Paylaş → telefona almadan WhatsApp'a, Mail'e gönderilir.
 - **Alınanı paylaş:** Aktarımlar'da Dosyalar'a inen satıra dokun → bak, Paylaş ile WhatsApp'a, Mail'e gönder.
 - **Başka uygulamadan:** WhatsApp, Mail… → Paylaş → Dosya Aktar → bilgisayarda Masaüstü › Telefondan.
 - Her dosya SHA-256 ile birebir karşılaştırılır; tutmayan kaydedilmez, yeniden gönderilir.

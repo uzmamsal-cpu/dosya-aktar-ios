@@ -719,10 +719,18 @@ struct BelgeEkrani: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                Button { al(); kapat() } label: {
-                    Label("Telefona al", systemImage: "arrow.down").font(.headline).frame(maxWidth: .infinity).padding(8)
+                HStack(spacing: 12) {
+                    if let dosya { // teklifi müşteriye: telefona almadan doğrudan WhatsApp'a, Mail'e…
+                        ShareLink(item: dosya) {
+                            Label("Paylaş", systemImage: "square.and.arrow.up").font(.headline).frame(maxWidth: .infinity).padding(8)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Button { al(); kapat() } label: {
+                        Label("Telefona al", systemImage: "arrow.down").font(.headline).frame(maxWidth: .infinity).padding(8)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                .buttonStyle(.borderedProminent)
                 .padding(.horizontal)
             }
             .padding(.bottom)

@@ -45,6 +45,7 @@ final class OnizlemeTesti: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["belgeAcik"].waitForExistence(timeout: 20), "PDF açılmadı")
         sleep(3)
         ekran(app, "8-pdf")
+        XCTAssertTrue(app.buttons["Paylaş"].exists, "bakılan belgede Paylaş yok")
         // metin belgesi QuickLook'la
         app.buttons["Kapat"].tap()
         satiraDokun(app, app.staticTexts["not.txt"])
