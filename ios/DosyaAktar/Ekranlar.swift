@@ -1,6 +1,7 @@
 import Photos
 import PDFKit
 import PhotosUI
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
@@ -600,15 +601,30 @@ struct TelefondakiDosya: View {
     }
 }
 
-/// PDF Apple'ın PDF görüntüleyicisiyle; düz metin yazı olarak; Word, Excel… WebKit'le (gömülü QuickLook boş kalıyordu).
+/// PDF Apple'ın PDF görüntüleyicisiyle; düz metin yazı olarak; web sayfası WebKit'le;
+/// Word, Excel… Apple'ın tam ekran önizlemesiyle (gömülü önizleme Office belgesini boş gösteriyordu).
 struct Bakici: View {
     let url: URL
     var body: some View {
         switch url.pathExtension.lowercased() {
         case "pdf": PDFGorunum(url: url)
         case "txt", "csv", "md", "json", "xml", "log": MetinGorunum(url: url)
-        default: WebGorunum(url: url)
+        case "htm", "html": WebGorunum(url: url)
+        default: OfisGorunum(url: url)
         }
+    }
+}
+
+struct OfisGorunum: View {
+    let url: URL
+    @State private var acik: URL?
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: simge(url.lastPathComponent)).font(.system(size: 64)).foregroundStyle(.secondary)
+            Button("Belgeyi aç") { acik = url }.buttonStyle(.bordered)
+        }
+        .onAppear { acik = url }
+        .quickLookPreview($acik)
     }
 }
 

@@ -59,9 +59,25 @@ final class OnizlemeTesti: XCTestCase {
         let word = app.staticTexts["teklif.docx"]
         for _ in 0..<8 where !word.exists || !word.isHittable { app.swipeUp(); sleep(1) }
         word.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["belgeAcik"].waitForExistence(timeout: 20), "Word açılmadı")
-        sleep(5)
+        sleep(6) // iner, tam ekran önizleme açılır
         ekran(app, "10-word")
+        kapatOnizleme(app)
+        // Excel
+        app.buttons["Kapat"].tap()
+        let excel = app.staticTexts["liste.xlsx"]
+        for _ in 0..<8 where !excel.exists || !excel.isHittable { app.swipeDown(); sleep(1) }
+        excel.tap()
+        sleep(6)
+        ekran(app, "11-excel")
+        kapatOnizleme(app)
+        XCTAssertTrue(app.buttons["Belgeyi aç"].waitForExistence(timeout: 5), "önizleme kapanınca belge ekranına dönülmedi")
+    }
+
+    /// Apple'ın tam ekran önizlemesindeki "Bitti" düğmesi (dil İngilizce ya da Türkçe olabilir).
+    func kapatOnizleme(_ app: XCUIApplication) {
+        for ad in ["Done", "Bitti"] where app.buttons[ad].exists { app.buttons[ad].tap(); sleep(1); return }
+        app.swipeDown(velocity: .fast) // düğme bulunamazsa aşağı çekerek kapanır
+        sleep(1)
     }
 
     func ekran(_ app: XCUIApplication, _ ad: String) {
