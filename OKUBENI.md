@@ -29,6 +29,8 @@ Tailscale üzerinden çalışır; mobil veride de olur (bilgisayar açıkken).
 - Bağlantı koparsa ya da uygulama kapanırsa aktarım kaldığı yerden sürer.
 - Sırada dosya varken ekran kendiliğinden kapanmaz (kilitli telefonda iOS aktarımı yavaşlatır).
 - Klasörde okunamayan (izin yok, yol çok uzun) bir şey varsa telefon kaç öğe alınamadığını söyler.
+- 200 dosyadan ya da 1 GB'tan büyük klasör inmeden önce telefon "412 dosya, 3,2 GB indirilsin mi?" diye sorar.
+- Durdur'dan sonra Yeniden dene, yarım inen dosyayı kaldığı yerden sürdürür.
 - Aktarım sürerken bilgisayar (pildeyken de) uykuya geçmez.
 - Altta hız ve kalan süre yazar; uygulama kapalıyken bitince bildirim gelir. Telefon ısınırsa aktarım yavaşlatılır.
 
