@@ -62,6 +62,16 @@ with open(os.path.join(KLASOR, "belge.pdf"), "wb") as f:
 with open(os.path.join(KLASOR, "gelen.txt"), "w", encoding="utf-8") as f:
     f.write("bilgisayardan telefona")
 aktar.telefona_ekle([os.path.join(KLASOR, "gelen.txt")])  # sağ tık → Gönder → Telefon denemesi
+def docx(metin):  # en küçük Word belgesi (önizlemeyle açılması denenir)
+    import zipfile
+    yol = os.path.join(KLASOR, "teklif.docx")
+    with zipfile.ZipFile(yol, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/document.xml", '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>' + metin + '</w:t></w:r></w:p></w:body></w:document>')
+
+
+docx("Teklif: 2 adet çamaşır makinesi")
 with open(os.path.join(KLASOR, "not.txt"), "w", encoding="utf-8") as f:
     f.write("Dosya Aktar deneme notu\nŞantiye ölçüleri: 4,20 x 3,15 m\n")
 

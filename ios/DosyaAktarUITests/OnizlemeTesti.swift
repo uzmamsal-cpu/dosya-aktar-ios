@@ -51,8 +51,17 @@ final class OnizlemeTesti: XCTestCase {
         for _ in 0..<8 where !metin.exists || !metin.isHittable { app.swipeUp(); sleep(1) }
         metin.tap()
         XCTAssertTrue(app.descendants(matching: .any)["belgeAcik"].waitForExistence(timeout: 20), "metin açılmadı")
-        sleep(3)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Şantiye ölçüleri'")).firstMatch
+            .waitForExistence(timeout: 5), "metnin içi görünmüyor")
         ekran(app, "9-metin")
+        // Word belgesi WebKit'le
+        app.buttons["Kapat"].tap()
+        let word = app.staticTexts["teklif.docx"]
+        for _ in 0..<8 where !word.exists || !word.isHittable { app.swipeUp(); sleep(1) }
+        word.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["belgeAcik"].waitForExistence(timeout: 20), "Word açılmadı")
+        sleep(5)
+        ekran(app, "10-word")
     }
 
     func ekran(_ app: XCUIApplication, _ ad: String) {

@@ -1,9 +1,9 @@
 import Photos
 import PDFKit
 import PhotosUI
-import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
+import WebKit
 
 struct AnaEkran: View {
     @State private var girisli = Sunucu.shared.oturum != nil
@@ -600,12 +600,44 @@ struct TelefondakiDosya: View {
     }
 }
 
-/// PDF Apple'ın PDF görüntüleyicisiyle; Word, Excel… QuickLook'la (gömülü QuickLook gezinme çerçevesi olmadan boş kalıyor).
+/// PDF Apple'ın PDF görüntüleyicisiyle; düz metin yazı olarak; Word, Excel… WebKit'le (gömülü QuickLook boş kalıyordu).
 struct Bakici: View {
     let url: URL
     var body: some View {
-        if url.pathExtension.lowercased() == "pdf" { PDFGorunum(url: url) } else { BelgeGorunum(url: url) }
+        switch url.pathExtension.lowercased() {
+        case "pdf": PDFGorunum(url: url)
+        case "txt", "csv", "md", "json", "xml", "log": MetinGorunum(url: url)
+        default: WebGorunum(url: url)
+        }
     }
+}
+
+struct MetinGorunum: View {
+    let url: URL
+    var body: some View {
+        ScrollView {
+            Text(Self.oku(url)).font(.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
+        }
+    }
+
+    /// UTF-8 değilse Windows'un Türkçe kodlaması (Not Defteri'nin eski kayıtları); çok büyüğün başı gösterilir.
+    static func oku(_ url: URL) -> String {
+        guard let h = try? FileHandle(forReadingFrom: url), let d = try? h.read(upToCount: 2 << 20) else { return "" }
+        try? h.close()
+        return String(data: d, encoding: .utf8)
+            ?? String(data: d, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.windowsLatin5.rawValue))))
+            ?? String(decoding: d, as: UTF8.self)
+    }
+}
+
+struct WebGorunum: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> WKWebView {
+        let w = WKWebView()
+        w.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        return w
+    }
+    func updateUIView(_ w: WKWebView, context: Context) {}
 }
 
 struct PDFGorunum: UIViewRepresentable {
@@ -617,26 +649,6 @@ struct PDFGorunum: UIViewRepresentable {
         return v
     }
     func updateUIView(_ v: PDFView, context: Context) {}
-}
-
-struct BelgeGorunum: UIViewControllerRepresentable {
-    let url: URL
-    func makeUIViewController(context: Context) -> UINavigationController {
-        let q = QLPreviewController()
-        q.dataSource = context.coordinator
-        let n = UINavigationController(rootViewController: q)
-        n.setNavigationBarHidden(true, animated: false)
-        return n
-    }
-    func updateUIViewController(_ n: UINavigationController, context: Context) {}
-    func makeCoordinator() -> Kaynak { Kaynak(url: url) }
-
-    final class Kaynak: NSObject, QLPreviewControllerDataSource {
-        let url: URL
-        init(url: URL) { self.url = url }
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
-    }
 }
 
 /// Önizlemedeki fotoğraf: iki parmakla büyür (5 kata kadar), çift dokununca yakınlaşır / eski hâline döner.
