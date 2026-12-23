@@ -1007,8 +1007,11 @@ class Isleyici(BaseHTTPRequestHandler):
         """Yükleme gövdesi: Content-Length ile ya da parça parça (chunked) gelir."""
         if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
             while True:
+                satir = self.rfile.readline(100)
+                if not satir:  # bağlantı kapandı: kopma sayılır, yazılan kısım kalır (400 sayılıp silinmesin)
+                    raise ConnectionError("yarım")
                 try:
-                    n = int(self.rfile.readline(100).split(b";")[0], 16)
+                    n = int(satir.split(b";")[0], 16)
                 except ValueError:
                     raise Hata(400, "Geçersiz istek")
                 if n == 0:
@@ -1306,6 +1309,7 @@ def main():
         sunucu = Sunucu(("127.0.0.1", kapi), Depo(os.path.join(VERI, "ayar.json")))
     except OSError:
         sys.exit(ZATEN)
+    eski_parcalari_sil(varsayilan_klasor())  # o klasöre bir daha yükleme gelmese de eski yarımlar kalmasın
     try:
         sunucu.serve_forever()
     except Exception:
