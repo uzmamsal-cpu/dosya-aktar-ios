@@ -45,9 +45,10 @@ ZATEN = 3  # sunucu sürecinin çıkış kodu: kapı dolu, program zaten açık
 GIZLI = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
 AYRILMIS = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 # Telefondan dosya konamayan yerler: buraya konan dosya kendiliğinden çalışabilir (Başlangıç klasörü AppData'da,
-# Python'un .pth dosyaları, PowerShell profili, bu programın kendisi)
+# Python'un .pth dosyaları, PowerShell profili, bu programın kendisi, PC Kumanda'nın açabildiği programlar)
 _BELGELER = os.path.join(os.path.expanduser("~"), "Documents")
-YAZMA_YASAK = [KLASOR, os.path.join(_BELGELER, "WindowsPowerShell"), os.path.join(_BELGELER, "PowerShell")] + [
+YAZMA_YASAK = [KLASOR, os.path.join(os.path.expanduser("~"), "Desktop", "Programlarım"),
+               os.path.join(_BELGELER, "WindowsPowerShell"), os.path.join(_BELGELER, "PowerShell")] + [
     os.environ[d] for d in ("APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "SystemRoot", "ProgramFiles", "ProgramFiles(x86)")
     if os.environ.get(d)]
 # Küçük resim yalnız fotoğraf/videoda (Gezgin'in belge eklentilerini sunucuda çalıştırmayalım)
@@ -364,7 +365,7 @@ def ad_temizle(ad):
     ad = re.sub(r'[<>:"|?*\x00-\x1f]', "_", ad).strip().rstrip(" .")
     if len(ad) > 200:  # uzantı korunarak kısalır (yoksa dosya açılmaz görünür)
         kok, uzanti = os.path.splitext(ad)
-        uzanti = uzanti[:12]
+        uzanti = uzanti[:12].rstrip(" .")  # Windows sondaki boşluğu atar: ".lnk   " → ".lnk"
         ad = kok[:200 - len(uzanti)].rstrip(" .") + uzanti
     if not ad or ad in (".", ".."):
         return None
@@ -385,7 +386,7 @@ def ad_sigdir(klasor, ad):
     if len(ad) <= yer:
         return ad
     kok, uzanti = os.path.splitext(ad)
-    uzanti = uzanti[:12]
+    uzanti = uzanti[:12].rstrip(" .")  # Windows sondaki boşluğu atar: ".lnk   " → ".lnk"
     return kok[:yer - len(uzanti)].rstrip(" .") + uzanti
 
 
@@ -889,6 +890,8 @@ class Isleyici(BaseHTTPRequestHandler):
         ad = ad_sigdir(klasor, ad_temizle(q.get("ad")))
         if nokta_yasak(klasor, ad):
             raise Hata(403, "Bu klasöre telefondan dosya konamaz")
+        if ad.lower().endswith((".lnk", ".url")):  # PC Kumanda masaüstündeki kısayolları telefondan açar
+            raise Hata(403, "Kısayol dosyası gönderilemez")
         beklenen = (self.headers.get("X-SHA256") or "").lower()
         if not re.fullmatch(r"[0-9a-f]{64}", beklenen):
             raise Hata(400, "Özet eksik ya da geçersiz")

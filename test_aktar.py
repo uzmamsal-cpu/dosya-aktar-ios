@@ -119,6 +119,10 @@ class Kapi(Temel):
         self.assertFalse(os.path.exists(os.path.join(aktar.KLASOR, "zz_deneme.py")))
         if os.environ.get("APPDATA"):
             self.assertEqual(self.yukle(c, "a.pth", b"x", klasor=os.environ["APPDATA"])[0], 403)
+        for ad in ("oyun.lnk", "OYUN.URL", "oyun.lnk. ", "oyun" + "a" * 191 + ".lnk" + " " * 8 + "z",
+                   "oyun" + "a" * 191 + ".lnk." + " " * 12 + "z"):  # PC Kumanda masaüstü kısayollarını açar
+            self.assertEqual(self.yukle(c, ad, b"x")[0], 403, ad)
+        self.assertEqual(len([d for d in os.listdir(self.kok) if d.lower().startswith("oyun")]), 0)
 
     def test_baska_ad_ile_gelen_istek_reddedilir(self):
         kod, _, _ = self.istek("GET", "/api/liste", basliklar={"Host": "kotu-site.com"})

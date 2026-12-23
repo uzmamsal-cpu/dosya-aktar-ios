@@ -34,7 +34,7 @@ Tailscale üzerinden çalışır; mobil veride de olur (bilgisayar açıkken).
   (Tailscale'de paylaşılan biri ya da başka hesap giremez). Ayrıca PIN şart; 5 yanlışta 15 dk kilit.
 - Silme, yeniden adlandırma yok. Gizli/sistem dosyaları ve programın kendi `veri` klasörü görünmez.
 - Telefonda bekleyen dosyalar ve geçmiş iCloud yedeğine girmez.
-- Başlangıç klasörüne telefondan dosya konamaz. PIN değişince bütün telefon oturumları düşer.
+- Başlangıç klasörüne ve Programlarım klasörüne telefondan dosya, hiçbir yere kısayol (.lnk, .url) konamaz. PIN değişince bütün telefon oturumları düşer.
 - Program çökerse kendisi birkaç saniyede yeniden açılır (`veri\hata.log`'a yazar).
 
 Deneme: `python -m unittest test_aktar` · iPhone: GitHub Actions (sanal iPhone'da aynı aktar.py'ye karşı)
