@@ -347,6 +347,29 @@ class Aktarma(Temel):
         self.assertLess(os.path.getsize(os.path.join(aktar.VERI, "hata.log")), 1024)
         self.assertTrue(os.path.exists(os.path.join(aktar.VERI, "hata.eski.log")))
 
+    def test_tarih_yazilamasa_da_dosya_kaydedilir(self):
+        c, veri = self.giris(), b"eski taranmis"
+        with mock.patch.object(aktar.os, "utime", side_effect=OSError(22, "tarih yok")):
+            kod, v = self.yukle(c, "tarama.jpg", veri, parca="a" * 32, konum=0, toplam=len(veri),
+                                basliklar={"X-Tarih": "100000000"})
+        self.assertEqual(kod, 200, v)
+        self.assertTrue(os.path.exists(os.path.join(self.kok, v["ad"])))
+        self.assertFalse([a for a in os.listdir(self.kok) if a.endswith(aktar.PARCA)])
+        self.assertFalse(os.path.exists(os.path.join(aktar.VERI, "hata.log")))
+
+    def test_fat32_surucu_buyuk_dosyayi_bastan_reddeder(self):
+        c, sha = self.giris(), "b" * 64
+        durum = lambda n: self.yukle(c, "video.mov", b"", sha=sha, uc="/api/yukle/durum", yontem="GET",
+                                     parca="c" * 32, toplam=n)
+        with mock.patch.object(aktar, "bos_yer", return_value=1 << 50):
+            with mock.patch.object(aktar, "surucu_turu", return_value="FAT32"):
+                kod, v = durum(5 << 30)
+                self.assertEqual(kod, 413, v)
+                self.assertEqual(durum((4 << 30) - 1)[0], 200)
+            with mock.patch.object(aktar, "surucu_turu", return_value="NTFS"):
+                self.assertEqual(durum(5 << 30)[0], 200)
+        self.assertIn(aktar.surucu_turu(self.kok).upper(), ("NTFS", "REFS", "FAT32", "EXFAT"))
+
     def test_parca_uzantili_ad_korunur(self):
         c = self.giris()
         k1, v1 = self.yukle(c, "foto" + aktar.PARCA, b"bir")

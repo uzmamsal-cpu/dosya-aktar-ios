@@ -250,6 +250,15 @@ def _veri_yolu():
     return os.path.normcase(os.path.realpath(VERI))
 
 
+def surucu_turu(klasor):
+    """Klasörün sürücüsündeki dosya sistemi (NTFS, FAT32, exFAT …); öğrenilemezse ''."""
+    if os.name != "nt":
+        return ""
+    ad = ctypes.create_unicode_buffer(32)
+    kok = os.path.splitdrive(klasor)[0] + "\\"
+    return ad.value if ctypes.windll.kernel32.GetVolumeInformationW(kok, None, 0, None, None, None, ad, 32) else ""
+
+
 def ev_klasoru():
     return os.path.realpath(os.path.expanduser("~"))
 
@@ -830,6 +839,8 @@ class Isleyici(BaseHTTPRequestHandler):
             raise Hata(400, "Geçersiz istek")
         if (parca and toplam is None) or (toplam is not None and not 0 <= konum <= toplam):
             raise Hata(400, "Geçersiz istek")
+        if toplam is not None and toplam > 0xFFFFFFFF and surucu_turu(klasor).upper() == "FAT32":
+            raise Hata(413, "Bu sürücü (FAT32) 4 GB'tan büyük dosya almaz")  # telefon baştan öğrensin, 4 GB boşa gitmesin
         return klasor, ad, parca, toplam, konum, beklenen
 
     def _tarih(self):
@@ -915,7 +926,10 @@ class Isleyici(BaseHTTPRequestHandler):
         """Özeti doğrulanmış yarım dosya yerine konur. Döner: son ad, aynısı zaten var mıydı."""
         tarih = self._tarih()
         if tarih is not None:
-            os.utime(gecici, (tarih, tarih))
+            try:
+                os.utime(gecici, (tarih, tarih))
+            except OSError:
+                pass  # sürücü bu tarihi tutamıyor (FAT: 1980 öncesi): dosya yine kaydedilir
         son = ayni_dosya(klasor, ad, boyut, gercek)
         if son is not None:  # yeniden deneme: aynısı zaten var, ikinci kopya yapılmaz
             _sil(gecici)
