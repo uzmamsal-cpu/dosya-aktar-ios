@@ -54,23 +54,23 @@ final class OnizlemeTesti: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Şantiye ölçüleri'")).firstMatch
             .waitForExistence(timeout: 5), "metnin içi görünmüyor")
         ekran(app, "9-metin")
-        // Word belgesi WebKit'le
-        app.buttons["Kapat"].tap()
-        let word = app.staticTexts["teklif.docx"]
-        for _ in 0..<8 where !word.exists || !word.isHittable { app.swipeUp(); sleep(1) }
-        word.tap()
-        sleep(6) // iner, tam ekran önizleme açılır
-        ekran(app, "10-word")
-        belgedenCik(app)
-        // Excel
-        let excel = app.staticTexts["liste.xlsx"]
-        for _ in 0..<8 where !excel.exists || !excel.isHittable { app.swipeDown(); sleep(1) }
-        excel.tap()
-        sleep(6)
-        ekran(app, "11-excel")
-        belgedenCik(app)
+        // Word ve Excel Apple'ın tam ekran önizlemesinde (ayrı süreç: kapatma düğmesine test dokunamaz,
+        // her belgeden sonra uygulama yeniden açılır). İçerik bulutta yavaş gelir: yazısı beklenir.
+        for (ad, icerik, resim) in [("teklif.docx", "çamaşır", "10-word"), ("liste.xlsx", "Kurutma", "11-excel")] {
+            yenidenAc(app, klasor: true)
+            let satir = app.staticTexts[ad]
+            XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 30))
+            sleep(2)
+            for _ in 0..<10 where !satir.exists || !satir.isHittable { app.collectionViews.firstMatch.swipeUp(); sleep(1) }
+            let alt = app.buttons["Telefondan gönder"] // satır alttaki düğmenin altında kalmasın
+            for _ in 0..<4 where alt.exists && satir.frame.maxY > alt.frame.minY - 8 { app.collectionViews.firstMatch.swipeUp(); sleep(1) }
+            satir.tap()
+            let yazi = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", icerik)).firstMatch
+            XCTAssertTrue(yazi.waitForExistence(timeout: 90), "\(ad) içeriği görünmedi")
+            ekran(app, resim)
+        }
         // İlk ekran: Son dosyalar
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        yenidenAc(app, klasor: false)
         let son = app.staticTexts["Son dosyalar"]
         XCTAssertTrue(son.waitForExistence(timeout: 15), "ilk ekranda Son dosyalar yok")
         son.tap()
@@ -79,8 +79,8 @@ final class OnizlemeTesti: XCTestCase {
         XCTAssertFalse(app.staticTexts["Son 7 günde kaydedilen dosya yok"].exists, "Son dosyalar boş")
         XCTAssertGreaterThan(app.collectionViews.firstMatch.cells.count, 1)
         ekran(app, "12-son-dosyalar")
-        // Adla arama (ilk ekrana dönüp deneme klasörüne gir, orada ara)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        // Adla arama (ilk ekranda; bulutta ilk ekranın yerleri deneme klasörünü de içerir)
+        app.navigationBars.buttons["BackButton"].tap()
         let aramaKutusu = app.searchFields.firstMatch
         if !aramaKutusu.waitForExistence(timeout: 5) { app.collectionViews.firstMatch.swipeDown() }
         XCTAssertTrue(aramaKutusu.waitForExistence(timeout: 5), "arama kutusu yok")
@@ -91,14 +91,10 @@ final class OnizlemeTesti: XCTestCase {
         ekran(app, "13-arama")
     }
 
-    /// Apple'ın tam ekran önizlemesini, sonra belge ekranını kapatır; önizleme yeniden açılmamalı, listeye dönülmeli.
-    /// (Aşağı çekme bazen ikisini birden kapatır: o da doğru.)
-    func belgedenCik(_ app: XCUIApplication) {
-        if let ad = ["Close", "Done", "Bitti"].first(where: { app.buttons[$0].exists }) { app.buttons[ad].tap() }
-        else { app.swipeDown(velocity: .fast) }
-        sleep(2)
-        if app.buttons["Belgeyi aç"].exists { app.buttons["Kapat"].tap(); sleep(1) }
-        XCTAssertTrue(app.buttons["Telefondan gönder"].waitForExistence(timeout: 10), "önizleme kapanınca listeye dönülmedi")
+    func yenidenAc(_ app: XCUIApplication, klasor: Bool) {
+        app.terminate()
+        app.launchEnvironment["DOSYA_AKTAR_YOL"] = klasor ? "/tmp/dosya-aktar-deneme" : nil
+        app.launch()
     }
 
     func ekran(_ app: XCUIApplication, _ ad: String) {
