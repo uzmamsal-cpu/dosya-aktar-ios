@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       mac:
-        description: "Mac türü (ARM Mac'ler doluysa: macos-15-intel)"
-        default: macos-latest
+        description: "Mac türü (macos-15-intel ya da macos-latest = ARM)"
+        default: macos-15-intel
 jobs:
   derle:
-    runs-on: ${{ inputs.mac || 'macos-latest' }}
+    runs-on: ${{ inputs.mac || 'macos-15-intel' }} # public'te ARM Mac kuyruğu 15 dk'da iptal oluyor
     timeout-minutes: 45
     # Gizli ayarlar yalnız telefon derlemesi adımlarına verilir: testler ve dış araçlar görmez
     steps:
