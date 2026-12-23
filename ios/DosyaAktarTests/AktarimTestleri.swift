@@ -498,7 +498,8 @@ final class AktarimTestleri: XCTestCase {
         try UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600)).jpegData(withCompressionQuality: 1) { c in
             UIColor.orange.setFill(); c.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
         }.write(to: jpeg)
-        let kimlik = try XCTUnwrap(try await Fotograf.kaydet(jpeg, ad: "IMG_0200.JPG", video: false))
+        let eklenen = try await Fotograf.kaydet(jpeg, ad: "IMG_0200.JPG", video: false)
+        let kimlik = try XCTUnwrap(eklenen)
         let varlik = try XCTUnwrap(PHAsset.fetchAssets(withLocalIdentifiers: [kimlik], options: nil).firstObject)
         let ad = "YARIM-\(UUID().uuidString.prefix(6)).JPG"
         var g = Gorev(tur: .gonder, ad: ad, kaynak: "", klasor: klasor)
