@@ -391,6 +391,17 @@ class Aktarma(Temel):
         self.assertEqual([o["ad"] for o in json.loads(self.istek("GET", "/api/bekleyen", cerez=c)[2])["ogeler"]], ["alt klasör"])
         aktar.telefona_ekle([dosya])  # bilgisayarda silinen düşer, yenisi eklenir
         self.assertEqual(len(aktar.telefona_oku()), 2)
+        # ağ sürücüsü ve programın veri klasörü telefona gidemez: eklenmez, sayısı döner (pencereyle söylenir)
+        self.assertEqual(aktar.telefona_ekle([r"\\sunucu\paylasim\a.pdf", os.path.join(aktar.VERI, "ayar.json")]), 2)
+        self.assertEqual(len(aktar.telefona_oku()), 2)
+        # iki ayrı süreç aynı anda eklerken biri ötekinin eklediğini ezmez
+        for i in range(6):
+            open(os.path.join(self.kok, f"e{i}.txt"), "w").close()
+        ss = [subprocess.Popen([sys.executable, aktar.__file__, "--telefona", os.path.join(self.kok, f"e{i}.txt")], env=ortam)
+              for i in range(6)]
+        for p in ss:
+            self.assertEqual(p.wait(timeout=60), 0)
+        self.assertEqual(len(aktar.telefona_oku()), 8)
 
     def test_parca_uzantili_ad_korunur(self):
         c = self.giris()
@@ -784,20 +795,28 @@ class Liste(Temel):
         yaz("proje/.git/HEAD")
         yaz("proje/resim.png")  # kod projesi (git klasörü olan yer) atlanır
         yaz("node_modules/a.png")
+        yaz("mod/Proje.csproj")
+        yaz("mod/Textures/doku.png")  # Visual Studio projesi de kod projesi
         yaz("Programlarım/p/rapor.pdf")
         g = yaz("gizli.pdf")
         subprocess.run(["attrib", "+h", g], check=True)
-        ogeler, kesik = aktar.son_dosyalar([self.kok])
-        self.assertEqual([o["ad"] for o in ogeler], ["ölçü.dwg", "teklif.pdf"])  # yeniden eskiye
-        self.assertEqual((ogeler[0]["boyut"], kesik), (4, False))
-        self.assertEqual(len(aktar.son_dosyalar([self.kok], en_cok=1)[0]), 1)
-        self.assertTrue(aktar.son_dosyalar([self.kok], sure=-1)[1])  # süre dolunca kesik
-        c = self.giris()
-        self.assertEqual(self.istek("GET", "/api/son")[0], 401)
-        with mock.patch.object(aktar, "son_kokleri", lambda: [self.kok]):
-            kod, _, govde = self.istek("GET", "/api/son", cerez=c)
-        d = json.loads(govde)
-        self.assertEqual((kod, d["ad"], [o["ad"] for o in d["ogeler"]]), (200, "Son dosyalar", ["ölçü.dwg", "teklif.pdf"]))
+        # yeni yazılan dosyaların oluşma tarihi bugün: süzgeç değişme tarihiyle denenir
+        with mock.patch.object(aktar, "_son_zaman", lambda st: st.st_mtime):
+            ogeler, kesik = aktar.son_dosyalar([self.kok])
+            self.assertEqual([o["ad"] for o in ogeler], ["ölçü.dwg", "teklif.pdf"])  # yeniden eskiye
+            self.assertEqual((ogeler[0]["boyut"], kesik), (4, False))
+            self.assertEqual(len(aktar.son_dosyalar([self.kok], en_cok=1)[0]), 1)
+            self.assertTrue(aktar.son_dosyalar([self.kok], sure=-1)[1])  # süre dolunca kesik
+            c = self.giris()
+            self.assertEqual(self.istek("GET", "/api/son")[0], 401)
+            with mock.patch.object(aktar, "son_kokleri", lambda: [self.kok]):
+                kod, _, govde = self.istek("GET", "/api/son", cerez=c)
+            d = json.loads(govde)
+            self.assertEqual((kod, d["ad"], [o["ad"] for o in d["ogeler"]]), (200, "Son dosyalar", ["ölçü.dwg", "teklif.pdf"]))
+        # eski tarihli dosya bugün buraya kopyalandı: oluşma tarihi yeni, listede bugünle görünür
+        ogeler = {o["ad"]: o for o in aktar.son_dosyalar([self.kok])[0]}
+        self.assertIn("eski.pdf", ogeler)
+        self.assertGreater(ogeler["eski.pdf"]["tarih"], time.time() - 120)
 
     def test_bozuk_unicode_adli_dosya_listeyi_bozmaz(self):
         c = self.giris()

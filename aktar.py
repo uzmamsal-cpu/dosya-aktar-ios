@@ -8,6 +8,7 @@ hesabını ve doğru PIN'i kabul eder. Telefon tarafı: ios/ (Dosya Aktar uygula
   pythonw aktar.py --pin   PIN belirleme penceresi
   pythonw aktar.py --telefona DOSYA…   Gezgin'de sağ tık → Gönder → Telefon: telefon açılınca kendiliğinden alır
 """
+import contextlib
 import ctypes
 import errno
 import hashlib
@@ -297,6 +298,12 @@ def listele(klasor):
 SON_UZANTI = set(("pdf doc docx xls xlsx ppt pptx odt ods odp rtf txt csv dwg dxf jpg jpeg png heic heif gif webp "
                   "tif tiff bmp dng mp4 mov m4v avi mkv mp3 m4a wav zip rar 7z pages numbers key").split())
 SON_ATLA = {"node_modules", "__pycache__", "venv", ".venv", "site-packages", "Programlarım"}
+PROJE_ISARET = {".git", "package.json", "project.godot", "pubspec.yaml", "Cargo.toml", "pyproject.toml"}
+
+
+def _proje_mi(girdiler):
+    """Kod projesi klasörü (git, Visual Studio, Node, Godot…): içindeki resim/metin kullanıcının belgesi değildir."""
+    return any(e.name in PROJE_ISARET or e.name.lower().endswith((".sln", ".csproj")) for e in girdiler)
 
 
 def son_kokleri():
@@ -317,7 +324,7 @@ def _tara(kokler, sure, bulunca, atla=(), proje_atla=False):
             girdiler = list(os.scandir(yigin.pop()))
         except OSError:
             continue
-        if proje_atla and any(e.name == ".git" for e in girdiler):
+        if proje_atla and _proje_mi(girdiler):
             continue
         for e in girdiler:
             try:
@@ -338,14 +345,21 @@ def _oge(e, st, dizin):
     return {"ad": e.name, "yol": e.path, "klasor": dizin, "boyut": 0 if dizin else st.st_size, "tarih": int(st.st_mtime)}
 
 
+def _son_zaman(st):
+    """Değişme ya da oluşma tarihi (hangisi yeniyse): kopyalanan/indirilen dosyanın değişme tarihi eski kalır."""
+    return max(st.st_mtime, getattr(st, "st_birthtime", 0))
+
+
 def son_dosyalar(kokler, gun=7, en_cok=100, sure=3.0):
-    """Son `gun` günde değişen belge/resim/çizim, yeniden eskiye; yarıda kaldıysa kesik=True."""
+    """Son `gun` günde değişen ya da buraya gelen (kopyalanan, indirilen, zipten çıkan) belge/resim/çizim,
+    yeniden eskiye; yarıda kaldıysa kesik=True."""
     sinir, bulunan = time.time() - gun * 86400, []
 
     def bulunca(e, st, dizin):
-        if not dizin and st.st_mtime >= sinir and os.path.splitext(e.name)[1][1:].lower() in SON_UZANTI \
+        t = _son_zaman(st)
+        if not dizin and t >= sinir and os.path.splitext(e.name)[1][1:].lower() in SON_UZANTI \
                 and not e.name.startswith("~$"):
-            bulunan.append(_oge(e, st, dizin))
+            bulunan.append({**_oge(e, st, dizin), "tarih": int(t)})
     kesik = _tara(kokler, sure, bulunca, SON_ATLA, proje_atla=True)
     bulunan.sort(key=lambda o: -o["tarih"])
     return bulunan[:en_cok], kesik
@@ -399,15 +413,52 @@ def telefona_yaz(yollar):
         raise
 
 
+@contextlib.contextmanager
+def _telefona_kilit():
+    """Süreçler arası kilit: sağ tık → Gönder süreci ile sunucu (telefon aldı, sil) aynı anda yazıp birbirini ezmesin."""
+    os.makedirs(VERI, exist_ok=True)
+    with _telefona_kilidi, open(os.path.join(VERI, "telefona.kilit"), "a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            for _ in range(100):  # en çok ~5 sn bekler
+                try:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            else:
+                raise OSError("telefona.json kilitli")
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:  # buluttaki Mac denemesi
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def telefona_ekle(yollar):
-    # shortcut: aynı anda iki ayrı "Gönder" süreci birbirinin eklediğini ezebilir; seçili dosyalar tek süreçte gelir
-    with _telefona_kilidi:
+    """Gönder → Telefon. Telefonun alamayacağı yerdekiler (ağ sürücüsü, programın veri klasörü) eklenmez;
+    kaç tanesinin eklenmediği döner."""
+    reddedilen = 0
+    with _telefona_kilit():
         liste = [y for y in telefona_oku() if os.path.exists(y)]  # bu arada silinenler düşer
         for y in yollar:
-            g = os.path.realpath(y)
+            try:
+                g = yol_dogrula(os.path.abspath(y))
+            except Hata:
+                reddedilen += 1
+                continue
             if os.path.exists(g) and g not in liste:
                 liste.append(g)
         telefona_yaz(liste[-500:])
+    return reddedilen
 
 
 def dolas(kok, atlanan=None):
@@ -853,7 +904,7 @@ class Isleyici(BaseHTTPRequestHandler):
     def _bekleyen_sil(self, q):
         """Telefon sıraya aldı: listeden düşer."""
         y = os.path.normcase(q.get("yol", ""))
-        with _telefona_kilidi:
+        with _telefona_kilit():
             telefona_yaz([v for v in telefona_oku() if os.path.normcase(v) != y])
         self._json({})
 
@@ -1230,7 +1281,11 @@ def main():
     if "--pin" in sys.argv:
         return pin_penceresi()
     if "--telefona" in sys.argv:
-        return telefona_ekle(sys.argv[sys.argv.index("--telefona") + 1:])
+        reddedilen = telefona_ekle(sys.argv[sys.argv.index("--telefona") + 1:])
+        if reddedilen and os.name == "nt":  # pythonw: konsol yok, kısa pencereyle söylenir
+            ctypes.windll.user32.MessageBoxW(0, f"{reddedilen} öğe telefona gönderilemez (ağ sürücüsü ya da program klasörü).",
+                                             "Dosya Aktar", 0x30)
+        return 0
     kapi = int(sys.argv[sys.argv.index("--kapi") + 1]) if "--kapi" in sys.argv else KAPI
     if "--cocuk" not in sys.argv:
         return bekci([sys.executable, os.path.abspath(__file__), "--cocuk", "--kapi", str(kapi)], kapi)

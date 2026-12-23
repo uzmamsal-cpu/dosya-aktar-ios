@@ -247,16 +247,34 @@ final class Aktarim: NSObject, ObservableObject {
             return true
         }) else { return }
         defer { Task { @MainActor in gelenlerSoruluyor = false } }
+        // Önceki açılışta sıraya alınıp bilgisayardaki listeden silinemeyenler: önce silinir, yeniden inmez
+        var silinecek = Set(UserDefaults.standard.stringArray(forKey: Self.silinecekAnahtari) ?? [])
+        for y in silinecek where (try? await Sunucu.shared.bekleyenSil(y)) != nil { silinecek.remove(y) }
+        UserDefaults.standard.set(Array(silinecek), forKey: Self.silinecekAnahtari)
         guard let gelen = try? await Sunucu.shared.bekleyen(), !gelen.isEmpty else { return }
-        do {
-            try await al(gelen, fotograflara: true)
-            for o in gelen { try? await Sunucu.shared.bekleyenSil(o.yol) } // sıraya alındı: bir daha inmesin
-        } catch {
-            await MainActor.run {
-                if case SunucuHatasi.pinGerekli = error { pinGerekli = true } else { uyari = error.localizedDescription }
+        var hatalar: [String] = []
+        for o in gelen where !silinecek.contains(o.yol) { // tek tek: biri alınamazsa ötekiler yine iner
+            let k = await MainActor.run { kusak }
+            do {
+                _ = try await al([o], fotograflara: true)
+                guard await MainActor.run(body: { kusak }) == k else { return } // Durdur: listede kalır, sonra iner
+            } catch SunucuHatasi.pinGerekli {
+                await MainActor.run { pinGerekli = true }
+                return
+            } catch SunucuHatasi.mesaj(let m) { // bilgisayar nedenini söyledi (çok büyük klasör, silinmiş…): yine denenmez
+                hatalar.append("\(o.ad): \(m)")
+            } catch {
+                return // bağlantı yok: listede kalır, sonraki açılışta iner
+            }
+            if (try? await Sunucu.shared.bekleyenSil(o.yol)) == nil { // sıraya alındı: bir daha inmesin
+                silinecek.insert(o.yol)
+                UserDefaults.standard.set(Array(silinecek), forKey: Self.silinecekAnahtari)
             }
         }
+        if !hatalar.isEmpty { let m = hatalar.joined(separator: "\n"); await MainActor.run { uyari = m } }
     }
+
+    static let silinecekAnahtari = "silinecekBekleyenler"
 
     /// Telefona alınıp Dosyalar'a konan dosya (Aktarımlar'da dokununca açılır / paylaşılır). Fotoğraflar'dakiler için nil.
     static func telefondakiYer(_ s: Satir) -> URL? {

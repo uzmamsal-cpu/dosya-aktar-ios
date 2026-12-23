@@ -38,6 +38,8 @@ struct AnaEkran: View {
                 denemeDurumu = "izin:\((await PHPhotoLibrary.requestAuthorization(for: .readWrite)).rawValue)"
             }
             #endif
+            // kapalı uygulama açılınca (oturum kayıtlı): evre/giriş değişmeyebilir, bekleyenler burada da sorulur
+            if girisli { await Aktarim.shared.bilgisayardanGelenleriAl() }
         }
     }
 }
@@ -100,6 +102,7 @@ struct Gezgin: View {
             KlasorEkrani(yol: "")
                 .navigationDestination(for: String.self) { KlasorEkrani(yol: $0) }
         }
+        .environment(\.klasoruAc) { yol.append($0) }
         .safeAreaInset(edge: .bottom, spacing: 0) { AktarimCubugu() }
         .alert(aktarim.uyari ?? "", isPresented: Binding(get: { aktarim.uyari != nil }, set: { if !$0 { aktarim.uyari = nil } })) {
             Button("Tamam") {}
@@ -107,8 +110,18 @@ struct Gezgin: View {
     }
 }
 
+/// Son dosyalar / arama sonucunda "Klasörünü aç": gezginin yoluna eklenir.
+private struct KlasoruAcAnahtari: EnvironmentKey { static let defaultValue: (String) -> Void = { _ in } }
+extension EnvironmentValues {
+    var klasoruAc: (String) -> Void {
+        get { self[KlasoruAcAnahtari.self] }
+        set { self[KlasoruAcAnahtari.self] = newValue }
+    }
+}
+
 struct KlasorEkrani: View {
     let yol: String
+    @Environment(\.klasoruAc) private var klasoruAc
     @State private var liste: Liste?
     @State private var hata: String?
     @State private var secili: Set<String> = []
@@ -126,6 +139,25 @@ struct KlasorEkrani: View {
     @State private var aramaKesik = false
 
     static let sonYol = "son:" // "Son dosyalar" ekranı (bilgisayardaki bir yol değil)
+    static let turkce = ["Desktop": "Masaüstü", "Documents": "Belgeler", "Downloads": "İndirilenler", "Pictures": "Resimler"]
+
+    var baslik: String {
+        guard let l = liste else { return yol.isEmpty ? "Bilgisayar" : son ? "Son dosyalar" : kisaAd(yol) }
+        return Self.turkce[l.ad] ?? l.ad
+    }
+
+    /// Dosyanın bulunduğu klasör: "C:\\a\\b.pdf" → "C:\\a", "C:\\b.pdf" → "C:\\".
+    static func ustKlasor(_ y: String) -> String? {
+        guard let i = y.lastIndex(where: { $0 == "\\" || $0 == "/" }) else { return nil }
+        let ust = String(y[..<i])
+        return ust.hasSuffix(":") ? ust + "\\" : ust.isEmpty ? "/" : ust
+    }
+
+    /// Windows yolunun son parçası (liste gelmeden başlıkta bütün yol görünmesin).
+    func kisaAd(_ y: String) -> String {
+        let ad = y.split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map(String.init) ?? y
+        return Self.turkce[ad] ?? ad
+    }
     var son: Bool { yol == Self.sonYol }
     var klasorde: Bool { !yol.isEmpty && !son }
     var secilebilir: Bool { !yol.isEmpty || bulunan != nil } // ilk ekranda yalnız arama sonucu seçilir
@@ -137,13 +169,17 @@ struct KlasorEkrani: View {
     var body: some View {
         List {
             if let hata { Text(hata).foregroundStyle(.red) }
+            if liste == nil && hata == nil { ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden) }
+            if son && liste?.kesik == true && bulunan == nil {
+                Text("Bilgisayarda çok dosya var, hepsine bakılamadı").font(.caption).foregroundStyle(.secondary)
+            }
             ForEach(gorunen) { satir($0) }
             if bulunan?.isEmpty == true { Text("Bulunamadı").foregroundStyle(.secondary) }
             if bulunan != nil && aramaKesik { Text("Çok fazla klasör var, bir alt klasöre girip arayın").font(.caption).foregroundStyle(.secondary) }
             if bulunan == nil, liste?.ogeler.isEmpty == true { Text(son ? "Son 7 günde kaydedilen dosya yok" : "Klasör boş").foregroundStyle(.secondary) }
         }
         .listStyle(.plain)
-        .navigationTitle(liste?.ad ?? (yol.isEmpty ? "Bilgisayar" : son ? "Son dosyalar" : (yol as NSString).lastPathComponent))
+        .navigationTitle(baslik)
         .navigationBarTitleDisplayMode(.inline)
         .task { await yukle() }
         .searchable(text: $aranan, prompt: yol.isEmpty || son ? "Masaüstü, Belgeler… içinde ara" : "Bu klasörde ara")
@@ -159,7 +195,7 @@ struct KlasorEkrani: View {
                         Text("En yeni üstte").tag(true)
                     }
                     let sabit = Sabitler.coz(sabitlerMetni).contains { $0.yol == yol }
-                    Button { sabitlerMetni = Sabitler.degistir(sabitlerMetni, ad: liste?.ad ?? yol, yol: yol) } label: {
+                    Button { sabitlerMetni = Sabitler.degistir(sabitlerMetni, ad: baslik, yol: yol) } label: {
                         Label(sabit ? "Baştan kaldır" : "Başa sabitle", systemImage: sabit ? "pin.slash" : "pin")
                     }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -243,12 +279,17 @@ struct KlasorEkrani: View {
             icerik.contentShape(Rectangle()).onTapGesture {
                 if Onizlemeler.shared.resimli(o) { bakilan = o } else if belgeMi(o) { belge = o } else if secilebilir { degistir(o.yol) }
             }
+            .contextMenu {
+                if son || bulunan != nil, let ust = Self.ustKlasor(o.yol) {
+                    Button { klasoruAc(ust) } label: { Label("Klasörünü aç", systemImage: "folder") }
+                }
+            }
         }
     }
 
     var islemler: some View {
         VStack(spacing: 4) {
-            if yol.isEmpty { Text("Masaüstü › Telefondan klasörüne").font(.caption).foregroundStyle(.secondary) }
+            if yol.isEmpty && secili.isEmpty { Text("Masaüstü › Telefondan klasörüne").font(.caption).foregroundStyle(.secondary) }
             if secili.isEmpty {
                 Button { nereden = true } label: {
                     Label("Telefondan gönder", systemImage: "plus").font(.headline).frame(maxWidth: .infinity).padding(8)
@@ -319,7 +360,7 @@ struct KlasorEkrani: View {
             let l = son ? try await Sunucu.shared.son() : try await Sunucu.shared.liste(yol)
             if let v = l.varsayilan { UserDefaults.standard.set(v, forKey: Aktarim.varsayilanAnahtari) }
             siralanmis = yol.isEmpty ? ilkEkran(l.ogeler) : Self.sirala(l.ogeler, kok: son, yeni: yeniUstte)
-            secili.formIntersection(l.ogeler.map(\.yol)) // bilgisayarda silinen seçili kalmasın (düğmedeki sayı doğru olsun)
+            secili.formIntersection((l.ogeler + (bulunan ?? [])).map(\.yol)) // bilgisayarda silinen seçili kalmasın (düğmedeki sayı doğru olsun)
             liste = l
             hata = nil
         } catch {
@@ -341,7 +382,7 @@ struct KlasorEkrani: View {
     func altYazi(_ o: Oge) -> String? {
         if o.yol == Self.sonYol { return "Son 7 günde kaydedilenler" }
         if son || bulunan != nil, let t = o.tarih { // hangi klasörde, ne zaman (saatiyle): "dün kaydettiğim teklif"
-            let klasor = o.yol.split(separator: "\\").dropLast().last.map(String.init)
+            let klasor = o.yol.split(separator: "\\").dropLast().last.map { Self.turkce[String($0)] ?? String($0) }
             let zaman = Date(timeIntervalSince1970: t).formatted(date: .abbreviated, time: .shortened)
             let boyut = o.klasor ? nil : ByteCountFormatter.string(fromByteCount: o.boyut ?? 0, countStyle: .file)
             return [klasor, boyut, zaman].compactMap { $0 }.joined(separator: " · ")
@@ -716,26 +757,47 @@ struct OfisGorunum: View {
 
 struct MetinGorunum: View {
     let url: URL
+    @State private var metin: (String, Bool)?
     var body: some View {
         ScrollView {
-            Text(Self.oku(url)).font(.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
+            if case let (m, kesik)? = metin {
+                if kesik { Text("Dosya uzun, başı gösteriliyor").font(.caption).foregroundStyle(.secondary).padding(.top) }
+                Text(m).font(.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
+            } else {
+                ProgressView().padding(.top, 40)
+            }
         }
+        .task { metin = Self.oku(url) } // her çizimde yeniden okunmasın
     }
 
-    /// UTF-8 değilse Windows'un Türkçe kodlaması (Not Defteri'nin eski kayıtları); çok büyüğün başı gösterilir.
-    static func oku(_ url: URL) -> String {
-        guard let h = try? FileHandle(forReadingFrom: url), let d = try? h.read(upToCount: 2 << 20) else { return "" }
+    static let siniri = 256 << 10 // daha uzun tek yazı ekranı dondurur
+
+    /// Kodlama: BOM'lu UTF-16 (Not Defteri "Unicode"), UTF-8, yoksa Windows'un Türkçe kodlaması.
+    /// Uzun dosyanın başı gösterilir (kesik = true); UTF-8 harfin ortasından kesilmez.
+    static func oku(_ url: URL) -> (String, Bool) {
+        guard let h = try? FileHandle(forReadingFrom: url), var d = try? h.read(upToCount: siniri + 1) else { return ("", false) }
         try? h.close()
-        return String(data: d, encoding: .utf8)
-            ?? String(data: d, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.windowsLatin5.rawValue))))
-            ?? String(decoding: d, as: UTF8.self)
+        let kesik = d.count > siniri
+        if kesik { d = d.prefix(siniri) }
+        if d.starts(with: [0xFF, 0xFE]) || d.starts(with: [0xFE, 0xFF]) {
+            if d.count % 2 == 1 { d = d.dropLast() }
+            return (String(data: d, encoding: .utf16) ?? "", kesik)
+        }
+        for kirp in 0...3 where d.count >= kirp { // kesilen son harfin yarım baytları atılır
+            if let m = String(data: d.dropLast(kirp), encoding: .utf8) { return (m, kesik) }
+            if !kesik { break }
+        }
+        let tr = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.windowsLatin5.rawValue)))
+        return (String(data: d, encoding: tr) ?? String(decoding: d, as: UTF8.self), kesik)
     }
 }
 
 struct WebGorunum: UIViewRepresentable {
     let url: URL
     func makeUIView(context: Context) -> WKWebView {
-        let w = WKWebView()
+        let ayar = WKWebViewConfiguration()
+        ayar.defaultWebpagePreferences.allowsContentJavaScript = false // bakmak için betik gerekmez
+        let w = WKWebView(frame: .zero, configuration: ayar)
         w.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         return w
     }

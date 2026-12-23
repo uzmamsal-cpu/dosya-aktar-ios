@@ -724,6 +724,31 @@ final class AktarimTestleri: XCTestCase {
         } catch {}
     }
 
+    /// Metin önizleme: Not Defteri'nin UTF-16'sı, eski Türkçe kodlama, harfin ortasından kesilen uzun dosya.
+    func testMetinOkuma() throws {
+        let k = FileManager.default.temporaryDirectory.appendingPathComponent("metin-\(UUID().uuidString.prefix(6))")
+        try FileManager.default.createDirectory(at: k, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: k) }
+        func yaz(_ ad: String, _ d: Data) throws -> URL { let u = k.appendingPathComponent(ad); try d.write(to: u); return u }
+        let utf16 = try yaz("u16.txt", Data([0xFF, 0xFE]) + "Şantiye ölçü".data(using: .utf16LittleEndian)!)
+        XCTAssertEqual(MetinGorunum.oku(utf16).0, "Şantiye ölçü")
+        let tr = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.windowsLatin5.rawValue)))
+        XCTAssertEqual(MetinGorunum.oku(try yaz("eski.txt", "Iğdır şube".data(using: tr)!)).0, "Iğdır şube")
+        // sınırda "ş" (2 bayt) ikiye bölünür: yarım harf atılır, öncesi düzgün görünür
+        let uzun = String(repeating: "a", count: MetinGorunum.siniri - 1) + String(repeating: "ş", count: 10)
+        let (m, kesik) = MetinGorunum.oku(try yaz("uzun.txt", Data(uzun.utf8)))
+        XCTAssertTrue(kesik)
+        XCTAssertEqual(m.count, MetinGorunum.siniri - 1)
+        XCTAssertEqual(MetinGorunum.oku(try yaz("kisa.txt", Data("merhaba".utf8))).1, false)
+    }
+
+    func testUstKlasor() {
+        XCTAssertEqual(KlasorEkrani.ustKlasor("C:\\Users\\a\\Desktop\\teklif.pdf"), "C:\\Users\\a\\Desktop")
+        XCTAssertEqual(KlasorEkrani.ustKlasor("D:\\cizim.dwg"), "D:\\")
+        XCTAssertEqual(KlasorEkrani.ustKlasor("/tmp/a.txt"), "/tmp")
+        XCTAssertNil(KlasorEkrani.ustKlasor("ad"))
+    }
+
     func testSabitler() {
         var m = Sabitler.degistir("", ad: "Teklifler", yol: "C:\\Teklifler")
         m = Sabitler.degistir(m, ad: "Çizim", yol: "D:\\Çizim")
