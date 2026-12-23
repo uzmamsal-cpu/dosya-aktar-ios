@@ -14,9 +14,7 @@ jobs:
   derle:
     runs-on: ${{ inputs.mac || 'macos-latest' }}
     timeout-minutes: 45
-    env:
-      SUNUCU: ${{ secrets.SUNUCU }}       # bilgisayarın Tailscale adı
-      IPA_SIFRE: ${{ secrets.IPA_SIFRE }} # .ipa şifresi
+    # Gizli ayarlar yalnız telefon derlemesi adımlarına verilir: testler ve dış araçlar görmez
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,13 +30,17 @@ jobs:
       - name: Sanal iPhone'da dene
         run: bash ios/araclar/sanal-deneme.sh
       - name: Telefon için gerçek adres
-        if: env.SUNUCU != '' && env.IPA_SIFRE != ''
+        env:
+          SUNUCU: ${{ secrets.SUNUCU }} # bilgisayarın Tailscale adı
         run: |
+          [ -n "$SUNUCU" ] || { echo "SUNUCU gizli ayarı yok"; exit 1; }
           git checkout ios/DosyaAktar/Sunucu.swift
           grep -q __SUNUCU__ ios/DosyaAktar/Sunucu.swift && perl -pi -e 's/__SUNUCU__/$ENV{SUNUCU}/g' ios/DosyaAktar/Sunucu.swift
       - name: Telefon için derle (imzasız, şifreli .ipa)
-        if: env.SUNUCU != '' && env.IPA_SIFRE != ''
+        env:
+          IPA_SIFRE: ${{ secrets.IPA_SIFRE }} # .ipa şifresi
         run: |
+          [ -n "$IPA_SIFRE" ] || { echo "IPA_SIFRE gizli ayarı yok"; exit 1; }
           xcodebuild -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/cihaz CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build -quiet
           mkdir -p cikti/Payload
           cp -R build/cihaz/Build/Products/Release-iphoneos/DosyaAktar.app cikti/Payload/
@@ -52,6 +54,8 @@ jobs:
         if: always()
         with:
           name: iphone
+          retention-days: 7 # depo herkese açık: çıktılar uzun durmasın
           path: |
             cikti/
             deneme/
+            !deneme/*.xcresult

@@ -489,6 +489,31 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertTrue(l.ogeler.contains { $0.ad == "IMG_0100.JPG" })
     }
 
+    /// Yarıda kalmış Fotoğraflar gönderimi yeniden hazırlanınca olmayan "kalan kısım"dan değil, bilgisayara sorarak sürer.
+    func testYenidenHazirlananFotografSurer() async throws {
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
+            return XCTFail("sanal iPhone'da Fotoğraflar izni yok")
+        }
+        let jpeg = FileManager.default.temporaryDirectory.appendingPathComponent("IMG_0200.JPG")
+        try UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600)).jpegData(withCompressionQuality: 1) { c in
+            UIColor.orange.setFill(); c.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+        }.write(to: jpeg)
+        let kimlik = try XCTUnwrap(try await Fotograf.kaydet(jpeg, ad: "IMG_0200.JPG", video: false))
+        let varlik = try XCTUnwrap(PHAsset.fetchAssets(withLocalIdentifiers: [kimlik], options: nil).firstObject)
+        let ad = "YARIM-\(UUID().uuidString.prefix(6)).JPG"
+        var g = Gorev(tur: .gonder, ad: ad, kaynak: "", klasor: klasor)
+        g.varlik = kimlik
+        g.kaynakTuru = try XCTUnwrap(Fotograf.kaynaklar(varlik).first).0.type.rawValue
+        g.konum = 10_000 // önceki açılışta bu kadarı gitmiş sayılıyordu; telefondaki kopyalar yok
+        let dosya = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        try JSONEncoder().encode([Satir(gorev: g, ad: g.ad)]).write(to: dosya)
+        let a = await MainActor.run { Aktarim(ayar: .default, gecmis: dosya) }
+        let s = try await bitmesini(a, 1, sure: 60)
+        XCTAssertFalse(s[0].hatali, s[0].yazi)
+        let l = try await Sunucu.shared.liste(klasor)
+        XCTAssertTrue(l.ogeler.contains { $0.ad == ad })
+    }
+
     /// Kaynak bozuksa (özet tutmuyor) dosya 3 denemeden sonra durur, sonsuz yeniden gönderilmez.
     func testBozukKaynakUcDenemedeDurur() async throws {
         let a = Aktarim(ayar: .default)

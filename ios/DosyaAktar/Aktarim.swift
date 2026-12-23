@@ -554,6 +554,10 @@ final class Aktarim: NSObject, ObservableObject {
     private func baslat(_ g: Gorev, devam: Data? = nil, gecikme: TimeInterval = 0) {
         var g = g
         if g.tur == .gonder && g.boyut == 0 { g.boyut = Self.boyut(Self.giden.appendingPathComponent(g.kaynak)) }
+        if g.tur == .gonder && !g.sorgu && g.konum > 0
+            && !FileManager.default.fileExists(atPath: Self.giden.appendingPathComponent(g.kaynak + ".devam").path) {
+            g.sorgu = true // kalan kısmın kopyası yok (Fotoğraflar'dan yeniden hazırlandı): önce nerede kaldığı sorulur
+        }
         let t: URLSessionTask
         switch g.tur {
         case .gonder where g.sorgu: // arka planda yalnız indirme/yükleme görevi olur: soru da indirme görevi
