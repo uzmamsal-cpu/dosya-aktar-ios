@@ -515,6 +515,28 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertTrue(l.ogeler.contains { $0.ad == ad })
     }
 
+    /// Dosyalar'dan çoklu seçim: ilki kopyalanırken hepsi listede görünür, sonra hepsi gider.
+    func testDosyalardanHepsiBastanListede() async throws {
+        let a = Aktarim(ayar: .default)
+        let urller = try (0..<3).map { i -> URL in
+            let u = FileManager.default.temporaryDirectory.appendingPathComponent("coklu-\(UUID().uuidString.prefix(6))-\(i).bin")
+            try Self.ornek(i == 0 ? 20_000_000 : 40_000).write(to: u)
+            return u
+        }
+        let is_ = Task { await a.dosyalardan(urller, pcKlasor: klasor) }
+        var ilk = 0
+        for _ in 0..<200 where ilk == 0 {
+            ilk = await MainActor.run { a.satirlar.count }
+            if ilk == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        XCTAssertEqual(ilk, 3, "sırası gelmeyenler listede görünmüyor")
+        await is_.value
+        let s = try await bitmesini(a, 3)
+        XCTAssertEqual(s.filter(\.hatali).map(\.yazi), [])
+        let l = try await Sunucu.shared.liste(klasor)
+        for u in urller { XCTAssertTrue(l.ogeler.contains { $0.ad == u.lastPathComponent }, u.lastPathComponent) }
+    }
+
     /// Kaynak bozuksa (özet tutmuyor) dosya 3 denemeden sonra durur, sonsuz yeniden gönderilmez.
     func testBozukKaynakUcDenemedeDurur() async throws {
         let a = Aktarim(ayar: .default)

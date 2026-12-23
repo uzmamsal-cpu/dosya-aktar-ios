@@ -561,6 +561,18 @@ class Surdurme(Temel):
             self.assertEqual(f.read(), veri)
         self.assertEqual(self.durum(c, "yaris.bin", veri, parca)[1]["ad"], "yaris.bin")  # sonra sorulsa da aynı dosya
 
+    def test_buyuk_kalan_yarim_dosya_silinir(self):
+        # telefondaki dosya küçülmüşse bilgisayardaki daha uzun yarım dosya silinir, gönderim baştan başlar
+        c, veri, parca = self.giris(), os.urandom(5), "7" * 32
+        yarim = os.path.join(self.kok, parca + aktar.PARCA)
+        with open(yarim, "wb") as f:
+            f.write(os.urandom(10))
+        kod, v = self.durum(c, "kucuk.bin", veri, parca)
+        self.assertEqual((kod, v["konum"]), (200, 0))
+        self.assertFalse(os.path.exists(yarim))
+        kod, v = self.yukle(c, "kucuk.bin", veri, sha=hashlib.sha256(veri).hexdigest(), parca=parca, konum=0, toplam=5)
+        self.assertEqual(kod, 200, v)
+
     def test_vazgecilen_yarim_dosya_silinir(self):
         c, veri, parca = self.giris(), os.urandom(200_000), "6" * 32
         self.yarim_gonder(c, "v.bin", veri, 50_000, parca)

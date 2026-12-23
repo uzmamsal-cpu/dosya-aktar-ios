@@ -512,11 +512,16 @@ final class Aktarim: NSObject, ObservableObject {
     /// Dosyalar uygulamasından seçilenler: kopyalanırken özeti çıkarılır, sonra gider.
     func dosyalardan(_ urller: [URL], pcKlasor: String) async {
         let k = await MainActor.run { kusak }
-        for u in urller {
-            guard await MainActor.run(body: { kusak }) == k else { break } // Durdur: kalanlar hazırlanmaz
-            let h = Gorev(tur: .gonder, ad: u.lastPathComponent, kaynak: "", klasor: pcKlasor)
+        let gorevler = urller.map { Gorev(tur: .gonder, ad: $0.lastPathComponent, kaynak: "", klasor: pcKlasor) }
+        // hepsi baştan listede: kopyalarken uygulama kapanırsa sırası gelmeyenler sessizce kaybolmasın
+        await MainActor.run { satirlariEkle(gorevler, yazi: "Hazırlanacak") }
+        for (u, h) in zip(urller, gorevler) {
+            guard await MainActor.run(body: { kusak }) == k else { // Durdur: kalanlar hazırlanmaz
+                await MainActor.run { bitir(h, hata: "Durduruldu") }
+                continue
+            }
             let arka = await MainActor.run { () -> ArkaPlan in
-                satirlariEkle([h], yazi: "Hazırlanıyor")
+                guncelle(h.kimlik) { $0.yazi = "Hazırlanıyor" }
                 yerelIs.insert(h.kimlik)
                 return ArkaPlan("kopyala") // büyük dosya kopyalanırken ekran kilitlenirse yarıda kalmasın
             }

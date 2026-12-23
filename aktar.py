@@ -881,6 +881,14 @@ class Isleyici(BaseHTTPRequestHandler):
         gecici = os.path.join(klasor, parca + PARCA)
         mevcut = os.path.getsize(gecici) if os.path.exists(gecici) else 0
         yazma_dene(klasor, parca)
+        if mevcut > toplam:  # dosya telefonda değişip küçülmüş (fotoğraf düzenlendi): yarım dosya işe yaramaz
+            with _suren_kilidi:
+                if gecici not in _suren:
+                    try:
+                        os.remove(gecici)
+                        mevcut = 0
+                    except OSError:
+                        pass
         if mevcut == 0:
             var = ayni_dosya(klasor, ad, toplam, beklenen)
             if var:
