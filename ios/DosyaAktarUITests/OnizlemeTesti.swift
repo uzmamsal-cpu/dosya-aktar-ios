@@ -47,6 +47,14 @@ final class OnizlemeTesti: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["belgeAcik"].waitForExistence(timeout: 20), "PDF açılmadı")
         sleep(3)
         ekran(app, "8-pdf")
+        // metin belgesi QuickLook'la
+        app.buttons["Kapat"].tap()
+        let metin = app.staticTexts["not.txt"]
+        for _ in 0..<8 where !metin.exists || !metin.isHittable { app.swipeUp(); sleep(1) }
+        metin.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["belgeAcik"].waitForExistence(timeout: 20), "metin açılmadı")
+        sleep(3)
+        ekran(app, "9-metin")
     }
 
     func ekran(_ app: XCUIApplication, _ ad: String) {

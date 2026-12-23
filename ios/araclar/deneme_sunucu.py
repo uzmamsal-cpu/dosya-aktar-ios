@@ -59,6 +59,8 @@ def pdf():  # tek sayfalık deneme belgesi (önizlemeyle açılması denenir)
 
 with open(os.path.join(KLASOR, "belge.pdf"), "wb") as f:
     f.write(pdf())
+with open(os.path.join(KLASOR, "not.txt"), "w", encoding="utf-8") as f:
+    f.write("Dosya Aktar deneme notu\nŞantiye ölçüleri: 4,20 x 3,15 m\n")
 
 
 def mac_onizleme(yol, boyut):

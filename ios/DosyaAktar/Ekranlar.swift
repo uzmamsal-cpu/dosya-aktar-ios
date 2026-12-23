@@ -1,4 +1,5 @@
 import Photos
+import PDFKit
 import PhotosUI
 import QuickLook
 import SwiftUI
@@ -561,14 +562,35 @@ struct BelgeEkrani: View {
     }
 }
 
-struct Bakici: UIViewControllerRepresentable {
+/// PDF Apple'ın PDF görüntüleyicisiyle; Word, Excel… QuickLook'la (gömülü QuickLook gezinme çerçevesi olmadan boş kalıyor).
+struct Bakici: View {
     let url: URL
-    func makeUIViewController(context: Context) -> QLPreviewController {
+    var body: some View {
+        if url.pathExtension.lowercased() == "pdf" { PDFGorunum(url: url) } else { BelgeGorunum(url: url) }
+    }
+}
+
+struct PDFGorunum: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView()
+        v.autoScales = true // sayfa ekrana sığar, iki parmakla büyür
+        v.document = PDFDocument(url: url)
+        return v
+    }
+    func updateUIView(_ v: PDFView, context: Context) {}
+}
+
+struct BelgeGorunum: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UINavigationController {
         let q = QLPreviewController()
         q.dataSource = context.coordinator
-        return q
+        let n = UINavigationController(rootViewController: q)
+        n.setNavigationBarHidden(true, animated: false)
+        return n
     }
-    func updateUIViewController(_ q: QLPreviewController, context: Context) {}
+    func updateUIViewController(_ n: UINavigationController, context: Context) {}
     func makeCoordinator() -> Kaynak { Kaynak(url: url) }
 
     final class Kaynak: NSObject, QLPreviewControllerDataSource {
