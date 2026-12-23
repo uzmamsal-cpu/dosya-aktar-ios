@@ -260,7 +260,7 @@ struct AktarimCubugu: View {
         if !a.satirlar.isEmpty {
             Button { acik = true } label: {
                 HStack(spacing: 10) {
-                    let eksik = hatali > 0 || a.uyari != nil // uyarı (alınamayan öğe) varken "hepsi" denmez
+                    let eksik = hatali > 0 || a.uyari != nil // uyarı penceresi kapatılana kadar "hepsi" denmez
                     Image(systemName: !suren.isEmpty ? "arrow.up.arrow.down.circle"
                           : eksik ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
                         .foregroundStyle(!suren.isEmpty ? Color.blue : eksik ? Color.orange : Color.green)

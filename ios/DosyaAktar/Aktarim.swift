@@ -221,7 +221,7 @@ final class Aktarim: NSObject, ObservableObject {
 
     /// İşin çerezi şimdiki oturumunki değilse (arada PIN yeniden girildi) 401 yeni oturumu düşürmemeli.
     static func eskiOturum(_ cerez: String?, simdiki: String?) -> Bool {
-        guard let simdiki else { return false }
+        guard let simdiki, let cerez else { return false } // çerezi bilinmiyorsa PIN sorulur (beklemesiz döngü olmasın)
         return cerez != "oturum=\(simdiki)"
     }
 
@@ -382,6 +382,7 @@ final class Aktarim: NSObject, ObservableObject {
             hazirla()
         } else {
             guncelle(g.kimlik) { $0.gorev = g; $0.bitti = true; $0.hatali = true; $0.yazi = "Yarım kaldı, yeniden seçin" }
+            siradakiler() // görev bitişinden de gelinir: boşalan yere sıradaki geçsin
         }
     }
 
@@ -841,8 +842,8 @@ extension Aktarim: URLSessionDataDelegate, URLSessionDownloadDelegate {
             if e.code == NSURLErrorCancelled, durdurulan.remove(g.kimlik) != nil { return bitir(g, hata: "Durduruldu") }
             // İndirme ilerledi ve kaldığı yerden sürecek: hak yenilenir (gönderimde bilgisayardaki konum ilerleyince)
             if g.tur == .al, e.userInfo[NSURLSessionDownloadTaskResumeData] != nil, task.countOfBytesReceived > 1 << 20 { g.deneme = 0 }
-            // Kopan bağlantı ya da iOS'un iptali (uygulama kapatıldı): kaldığı yerden sürer
             if g.tur == .al, Self.yerHatasi(e) { return bitir(g, hata: "Telefonda yer kalmadı") } // denemek boşuna
+            // Kopan bağlantı ya da iOS'un iptali (uygulama kapatıldı): kaldığı yerden sürer
             let kapandi = e.code == NSURLErrorCancelled
             return tekrar(g, devam: e.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
                           kapandi ? "Yarım kaldı" : "Bağlantı koptu", yazi: kapandi ? "Kaldığı yerden sürecek" : nil)

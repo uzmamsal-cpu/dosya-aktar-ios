@@ -211,6 +211,7 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertTrue(Aktarim.eskiOturum("oturum=eski", simdiki: "yeni"))
         XCTAssertFalse(Aktarim.eskiOturum("oturum=yeni", simdiki: "yeni"))
         XCTAssertFalse(Aktarim.eskiOturum("oturum=eski", simdiki: nil)) // oturum yok: PIN sorulur
+        XCTAssertFalse(Aktarim.eskiOturum(nil, simdiki: "yeni")) // çerez bilinmiyor: PIN sorulur, döngü yok
     }
 
     /// Fotoğraf uyarısı: izinsiz ve kaynağı çıkmayan ayrı ayrı söylenir.
