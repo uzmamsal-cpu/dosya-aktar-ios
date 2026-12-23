@@ -36,6 +36,15 @@ final class OnizlemeTesti: XCTestCase {
         buyuk.doubleTap()
         sleep(1)
         XCTAssertEqual(buyuk.value as? String, "1.0", "çift dokununca eski hâline dönmedi")
+        // PDF kaydetmeden açılır
+        app.buttons["Kapat"].tap()
+        let belge = app.staticTexts["belge.pdf"]
+        XCTAssertTrue(belge.waitForExistence(timeout: 5), "belge.pdf listede yok")
+        for _ in 0..<5 where !belge.isHittable { app.swipeDown() }
+        belge.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["belgeAcik"].waitForExistence(timeout: 20), "PDF açılmadı")
+        sleep(3)
+        ekran(app, "7-pdf")
     }
 
     func ekran(_ app: XCUIApplication, _ ad: String) {

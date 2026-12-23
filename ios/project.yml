@@ -26,13 +26,17 @@ targets:
       properties:
         CFBundleDisplayName: Dosya Aktar
         CFBundleDevelopmentRegion: tr
-        CFBundleShortVersionString: "1.3"
-        CFBundleVersion: "12"
+        CFBundleShortVersionString: "1.4"
+        CFBundleVersion: "13"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes: # paylaş menüsünde "Dosya Aktar'a kopyala": her tür dosya
+          - CFBundleTypeName: Dosya
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.item, public.data, public.content]
         ITSAppUsesNonExemptEncryption: false
         NSPhotoLibraryUsageDescription: Seçtiğin fotoğraf ve videoları bilgisayara aslı gibi göndermek için.
         NSPhotoLibraryAddUsageDescription: Bilgisayardan aldığın fotoğraf ve videoları Fotoğraflar'a eklemek için.

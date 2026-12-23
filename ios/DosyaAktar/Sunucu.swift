@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -107,6 +108,23 @@ final class Sunucu {
 
     func liste(_ yol: String) async throws -> Liste {
         try JSONDecoder().decode(Liste.self, from: try await veri(istek("/api/liste", [("yol", yol)])).0)
+    }
+
+    static let bakmaSiniri: Int64 = 100 << 20 // bundan büyük belge önizlemeyle açılmaz (bellek), telefona alınır
+
+    /// Kaydetmeden bakmak için (PDF, Word…): geçici klasöre kendi adıyla iner, birebir doğrulanır.
+    /// Bir önceki bakılan silinir: telefonda yer tutmaz.
+    func bakmaIcin(_ o: Oge) async throws -> URL {
+        let (d, h) = try await veri(istek("/api/indir", [("yol", o.yol)]))
+        if let beklenen = h.value(forHTTPHeaderField: "X-SHA256")?.lowercased(), Ozet.hex(SHA256.hash(data: d)) != beklenen {
+            throw SunucuHatasi.mesaj("Dosya bozuk geldi, yeniden deneyin")
+        }
+        let klasor = FileManager.default.temporaryDirectory.appendingPathComponent("Bakilan")
+        try? FileManager.default.removeItem(at: klasor)
+        try FileManager.default.createDirectory(at: klasor, withIntermediateDirectories: true)
+        let url = klasor.appendingPathComponent(o.ad)
+        try d.write(to: url)
+        return url
     }
 
     /// Bilgisayarın (Gezgin'in) küçük resmi, JPEG. Önizlemesi olmayan dosyada hata.

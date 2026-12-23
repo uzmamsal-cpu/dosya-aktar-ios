@@ -42,6 +42,25 @@ with open(os.path.join(KLASOR, "resim.png"), "wb") as f:
     f.write(png(400, 300))
 
 
+def pdf():  # tek sayfalık deneme belgesi (önizlemeyle açılması denenir)
+    nes = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+           b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+           None, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    akis = b"BT /F1 24 Tf 40 100 Td (Dosya Aktar) Tj ET"
+    nes[3] = b"<< /Length %d >>\nstream\n" % len(akis) + akis + b"\nendstream"
+    cikti, yerler = b"%PDF-1.4\n", []
+    for i, n in enumerate(nes, 1):
+        yerler.append(len(cikti))
+        cikti += b"%d 0 obj\n" % i + n + b"\nendobj\n"
+    xref = len(cikti)
+    cikti += b"xref\n0 %d\n0000000000 65535 f \n" % (len(nes) + 1) + b"".join(b"%010d 00000 n \n" % y for y in yerler)
+    return cikti + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(nes) + 1, xref)
+
+
+with open(os.path.join(KLASOR, "belge.pdf"), "wb") as f:
+    f.write(pdf())
+
+
 def mac_onizleme(yol, boyut):
     """Windows Gezgini'nin küçük resmi yerine Mac'in kendi araçları (yalnız fotoğraf/video, Windows'taki gibi)."""
     if os.path.splitext(yol)[1].lower() not in (".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".tif", ".tiff",

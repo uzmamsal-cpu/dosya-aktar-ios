@@ -1,6 +1,7 @@
 import Foundation
 import Photos
 import UIKit
+import UserNotifications
 
 /// Bir dosyanın aktarımı. Arka plan görevinin açıklamasında ve geçmiş dosyasında saklanır:
 /// uygulama kapanıp açılsa da iş bilinir, yarım kalan kaldığı yerden sürer.
@@ -104,6 +105,13 @@ final class Aktarim: NSObject, ObservableObject {
     @Published var pinGerekli = false
     /// Hangi ekranda olursa olsun gösterilecek uyarı (klasör ekranından çıkılsa da kaybolmaz).
     @Published var uyari: String?
+    @Published var hizYazisi: String?          // "4,2 MB/sn · 3 dk kaldı" (aktarım sürerken)
+    @Published var sicak = false               // telefon ısındı: aynı anda az iş
+    private var sonBayt: [String: Int64] = [:] // iş başına son bilinen bayt (hız için)
+    private var hizBaslangic = Date()
+    private var biriken: Int64 = 0
+    private var hiz: Double = 0                // bayt/sn, yumuşatılmış
+    private var bitenTamam = 0, bitenHatali = 0 // bildirim için: son bildirimden beri
     var arkaPlanBitti: (() -> Void)?
 
     // Bu değişkenlere yalnız ana iş parçacığında dokunulur (oturumun temsilci kuyruğu .main).
@@ -156,6 +164,8 @@ final class Aktarim: NSObject, ObservableObject {
                                                    queue: .main) { [weak self] _ in self?.kaydet() }
         }
         oturum = URLSession(configuration: ayar, delegate: self, delegateQueue: .main)
+        _ = NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil,
+                                               queue: .main) { [weak self] _ in self?.siradakiler() } // soğuyunca sıra hızlanır
         oturum.getAllTasks { gorevler in // uygulama yeniden açıldıysa süren aktarımlar listeye geri gelir
             DispatchQueue.main.async {
                 for t in gorevler where t.state != .completed {
@@ -177,6 +187,7 @@ final class Aktarim: NSObject, ObservableObject {
     // MARK: - Liste ve geçmiş
 
     func satirlariEkle(_ gorevler: [Gorev], yazi: String = "Sırada") {
+        bildirimIzni()
         let yeni = gorevler.filter { dizin[$0.kimlik] == nil }.map { Satir(gorev: $0, ad: $0.ad, yazi: yazi) }
         guard !yeni.isEmpty else { return }
         hareket()
@@ -325,7 +336,29 @@ final class Aktarim: NSObject, ObservableObject {
     /// PIN yeniden girildi: oturum düştüğü için duranlar kendiliğinden sürer.
     func pinGirildi() {
         for s in satirlar where s.hatali && s.yazi == "PIN gerekli" { surdur(s.gorev) }
+        let b = bekleyenAcilan
+        bekleyenAcilan = []
+        for u in b { Task { await acildi(u) } }
     }
+
+    private var bekleyenAcilan: [URL] = [] // PIN'den önce açılan dosyalar: girişten sonra gider
+
+    /// Başka uygulamadan "Dosya Aktar'a kopyala" (WhatsApp, Mail eki…): bilgisayarda Masaüstü › Telefondan'a gider.
+    func acildi(_ url: URL) async {
+        var hedef = UserDefaults.standard.string(forKey: Self.varsayilanAnahtari)
+        if hedef == nil {
+            do { hedef = try await Sunucu.shared.liste("").varsayilan }
+            catch SunucuHatasi.pinGerekli { return await MainActor.run { bekleyenAcilan.append(url); pinGerekli = true } }
+            catch {}
+        }
+        guard let hedef else {
+            return await MainActor.run { uyari = "Bilgisayara ulaşılamadı; dosyayı yeniden gönderin" }
+        }
+        await dosyalardan([url], pcKlasor: hedef)
+        if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) } // iOS'un bıraktığı kopya yer tutmasın
+    }
+
+    static let varsayilanAnahtari = "varsayilanKlasor" // ilk ekranın gönderim klasörü (Masaüstü › Telefondan)
 
     /// Kapanınca yarım kalanlar: canlı görevi olmayan, sırada da beklemeyen her iş kaldığı yerden sürer.
     private func yarimKalanlariSurdur() {
@@ -393,8 +426,47 @@ final class Aktarim: NSObject, ObservableObject {
     }
 
     private func siradakiler() {
-        while kayit.count < Self.ayniAnda, let g = sira.popLast() { baslat(g) }
+        let s = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        if s != sicak { sicak = s } // her çağrıda ekran yeniden çizilmesin
+        let sinir = sicak ? 2 : Self.ayniAnda // ısınınca yeni iş az başlar, soğuyunca (bildirimle) yine çoğalır
+        while kayit.count < sinir, let g = sira.popLast() { baslat(g) }
         ekraniAyarla()
+        if sira.isEmpty, kayit.isEmpty, yerelIs.isEmpty { hepsiBitti() }
+    }
+
+    /// Hepsi bitti: arka plandaysa bildirim, hız yazısı silinir.
+    private func hepsiBitti() {
+        if hizYazisi != nil { hizYazisi = nil }
+        hiz = 0
+        sonBayt = [:]
+        let (t, h) = (bitenTamam, bitenHatali)
+        bitenTamam = 0
+        bitenHatali = 0
+        guard t + h > 0, UIApplication.shared.applicationState != .active else { return }
+        let i = UNMutableNotificationContent()
+        i.title = h == 0 ? "Aktarım bitti" : "Aktarım bitti, \(h) dosya olmadı"
+        i.body = "\(t) dosya birebir doğrulandı"
+        i.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "bitti", content: i, trigger: nil))
+    }
+
+    /// Bildirim izni ilk aktarımda bir kez sorulur (açılışta değil). Denemede sorulmaz: pencere ekranı kapatmasın.
+    private func bildirimIzni() {
+        guard !UserDefaults.standard.bool(forKey: "bildirimSoruldu"),
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        UserDefaults.standard.set(true, forKey: "bildirimSoruldu")
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    static func hizMetni(_ bps: Double, kalan: Double) -> String? {
+        guard bps > 1000 else { return nil }
+        let mb = bps / 1_000_000
+        let h = mb >= 10 ? String(format: "%.0f MB/sn", mb)
+            : mb >= 0.1 ? String(format: "%.1f MB/sn", mb).replacingOccurrences(of: ".", with: ",")
+            : String(format: "%.0f KB/sn", bps / 1000)
+        let sn = kalan / bps
+        let k = sn < 60 ? "1 dk'dan az" : sn < 3600 ? "\(Int((sn / 60).rounded())) dk" : "\(Int(sn / 3600)) sa \(Int(sn.truncatingRemainder(dividingBy: 3600) / 60)) dk"
+        return "\(h) · \(k) kaldı"
     }
 
     // MARK: - Başlatma
@@ -628,6 +700,8 @@ final class Aktarim: NSObject, ObservableObject {
     private func bitir(_ g: Gorev, hata: String?, yer: String? = nil, ad: String? = nil) {
         hareket()
         if hata == nil, g.tur == .gonder { gidenSil(g) } // olmayanın dosyası "Yeniden dene" için kalır
+        if hata == nil { bitenTamam += 1 } else if hata != "Durduruldu" { bitenHatali += 1 }
+        sonBayt[g.kimlik] = nil
         guncelle(g.kimlik) {
             $0.gorev = g
             if let ad { $0.ad = ad }
@@ -800,6 +874,16 @@ extension Aktarim: URLSessionDataDelegate, URLSessionDownloadDelegate {
         guard toplam > 0 else { return }
         let oran = (Double(n) / Double(toplam) * 100).rounded() / 100 // %1 adım: ekran boşuna çizilmez
         guncelle(g.kimlik, kaydet: false) { $0.oran = oran; $0.yazi = g.tur == .gonder ? "Gönderiliyor" : "Alınıyor" }
+        biriken += max(0, n - (sonBayt[g.kimlik] ?? n)) // ilk haber (kaldığı yer) hıza sayılmaz
+        sonBayt[g.kimlik] = n
+        let gecen = Date().timeIntervalSince(hizBaslangic)
+        guard gecen >= 2 else { return } // 2 sn'de bir: yazı titremesin
+        let anlik = Double(biriken) / gecen
+        hiz = hiz == 0 || gecen > 10 ? anlik : hiz * 0.7 + anlik * 0.3
+        biriken = 0
+        hizBaslangic = Date()
+        let kalan = satirlar.filter { !$0.bitti }.reduce(0.0) { $0 + Double(max($1.gorev.boyut, 0)) * (1 - $1.oran) }
+        hizYazisi = Self.hizMetni(hiz, kalan: kalan)
     }
 
     func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

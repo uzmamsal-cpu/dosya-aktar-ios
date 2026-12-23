@@ -37,21 +37,34 @@ enum Ozet {
 }
 
 enum Fotograf {
-    /// Fotoğraflar'daki asıl dosyalar: çekilen fotoğraf/video, Canlı Fotoğraf'ın videosu, RAW+JPEG'in ikincisi,
-    /// düzenlendiyse düzenlenmiş hâli. Hiçbiri yeniden kodlanmaz; Fotoğraflar'da nasıl duruyorsa öyle gider.
+    /// Fotoğraflar'daki dosyalar: çekilen fotoğraf/video, Canlı Fotoğraf'ın videosu, RAW+JPEG'in ikincisi;
+    /// düzenlendiyse yalnız düzenlenmiş hâli (kullanıcı kararı). Hiçbiri yeniden kodlanmaz.
     static let alinacak: [PHAssetResourceType] = [.photo, .video, .audio, .alternatePhoto, .pairedVideo,
                                                   .fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo]
 
+    /// Düzenlenmiş hâl varsa aslı (ve RAW eşi) gitmez; Canlı kapatıldıysa eski video da gitmez.
+    static func gidecek(_ turler: [PHAssetResourceType], canli: Bool) -> [PHAssetResourceType] {
+        let t = Set(turler), duzenli = t.contains(.fullSizePhoto)
+        return turler.filter { k in
+            switch k {
+            case .photo, .alternatePhoto: return !duzenli
+            case .video: return !t.contains(.fullSizeVideo)
+            case .pairedVideo: return !t.contains(.fullSizePairedVideo) && (canli || !duzenli)
+            default: return true
+            }
+        }
+    }
+
     static func kaynaklar(_ varlik: PHAsset) -> [(PHAssetResource, String)] {
         let hepsi = PHAssetResource.assetResources(for: varlik).filter { alinacak.contains($0.type) }
+        let secilen = Set(gidecek(hepsi.map(\.type), canli: varlik.mediaSubtypes.contains(.photoLive)))
         let duzenli: [PHAssetResourceType] = [.fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo]
         let asil = hepsi.first { $0.type == .photo || $0.type == .video }?.originalFilename ?? "dosya"
-        return hepsi.map { k in
+        return hepsi.filter { secilen.contains($0.type) }.map { k in
             guard duzenli.contains(k.type) else { return (k, k.originalFilename) }
-            // Düzenlenmiş hâlin adı Apple'ın kendi dışa aktarmasındaki gibi: IMG_1234.HEIC → IMG_E1234.HEIC
+            // Düzenlenmiş hâl tek gider: aslının adıyla (IMG_1234), kendi uzantısıyla (Fotoğraflar adı FullSizeRender verir)
             let ust = (k.type == .fullSizePairedVideo ? hepsi.first { $0.type == .pairedVideo }?.originalFilename : nil) ?? asil
-            var kok = (ust as NSString).deletingPathExtension
-            kok = kok.hasPrefix("IMG_") ? "IMG_E" + String(kok.dropFirst(4)) : kok + "-duzenlenmis"
+            let kok = (ust as NSString).deletingPathExtension
             let uzanti = (k.originalFilename as NSString).pathExtension
             return (k, uzanti.isEmpty ? kok : kok + "." + uzanti)
         }

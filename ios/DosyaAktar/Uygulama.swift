@@ -5,7 +5,9 @@ import UIKit
 struct Uygulama: App {
     @UIApplicationDelegateAdaptor(Temsilci.self) var temsilci
     var body: some Scene {
-        WindowGroup { AnaEkran() }
+        WindowGroup {
+            AnaEkran().onOpenURL { u in Task { await Aktarim.shared.acildi(u) } } // "Dosya Aktar'a kopyala"
+        }
     }
 }
 

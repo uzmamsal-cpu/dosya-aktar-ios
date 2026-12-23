@@ -657,4 +657,49 @@ final class AktarimTestleri: XCTestCase {
         await w.finishWriting()
         XCTAssertEqual(w.status, .completed, w.error?.localizedDescription ?? "")
     }
+
+    func testDuzenlenmisFotoTekGider() {
+        let g = Fotograf.gidecek
+        XCTAssertEqual(g([.photo, .fullSizePhoto], false), [.fullSizePhoto])
+        XCTAssertEqual(g([.photo, .alternatePhoto, .fullSizePhoto], false), [.fullSizePhoto]) // RAW eşi de gitmez
+        XCTAssertEqual(g([.photo, .pairedVideo, .fullSizePhoto, .fullSizePairedVideo], true), [.fullSizePhoto, .fullSizePairedVideo])
+        XCTAssertEqual(g([.photo, .pairedVideo, .fullSizePhoto], false), [.fullSizePhoto]) // Canlı kapatılmış
+        XCTAssertEqual(g([.photo, .pairedVideo, .fullSizePhoto], true), [.pairedVideo, .fullSizePhoto])
+        XCTAssertEqual(g([.video, .fullSizeVideo], false), [.fullSizeVideo])
+        XCTAssertEqual(g([.photo, .pairedVideo], true), [.photo, .pairedVideo]) // düzenlenmemiş: aynen
+        XCTAssertEqual(g([.photo, .alternatePhoto], false), [.photo, .alternatePhoto])
+    }
+
+
+    /// Başka uygulamadan açılan dosya ilk ekranın klasörüne gider; iOS'un Inbox kopyası silinir.
+    func testAcilanDosyaGider() async throws {
+        UserDefaults.standard.set(klasor, forKey: Aktarim.varsayilanAnahtari)
+        defer { UserDefaults.standard.removeObject(forKey: Aktarim.varsayilanAnahtari) }
+        let a = Aktarim(ayar: .default)
+        let gelen = FileManager.default.temporaryDirectory.appendingPathComponent("Inbox-\(UUID().uuidString.prefix(6))/Inbox")
+        try FileManager.default.createDirectory(at: gelen, withIntermediateDirectories: true)
+        let u = gelen.appendingPathComponent("whatsapp-\(UUID().uuidString.prefix(6)).pdf")
+        try Self.ornek(300_000).write(to: u)
+        await a.acildi(u)
+        let s = try await bitmesini(a, 1)
+        XCTAssertEqual(s.filter(\.hatali).map(\.yazi), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: u.path), "Inbox kopyası kaldı")
+        let l = try await Sunucu.shared.liste(klasor)
+        XCTAssertTrue(l.ogeler.contains { $0.ad == u.lastPathComponent })
+    }
+
+
+    func testHizMetni() {
+        XCTAssertNil(Aktarim.hizMetni(0, kalan: 1e6))
+        XCTAssertEqual(Aktarim.hizMetni(4_200_000, kalan: 4_200_000 * 30), "4,2 MB/sn · 1 dk'dan az kaldı")
+        XCTAssertEqual(Aktarim.hizMetni(25_000_000, kalan: 25_000_000 * 180), "25 MB/sn · 3 dk kaldı")
+        XCTAssertEqual(Aktarim.hizMetni(50_000, kalan: 50_000 * 7500), "50 KB/sn · 2 sa 5 dk kaldı")
+    }
+
+    func testEnYeniUstte() {
+        let o = { (ad: String, klasor: Bool, t: Double) in Oge(ad: ad, yol: "C:\\" + ad, klasor: klasor, boyut: 1, tarih: t) }
+        let s = KlasorEkrani.sirala([o("a.jpg", false, 1), o("b.jpg", false, 3), o("K", true, 0), o("c.jpg", false, 2)], kok: false, yeni: true)
+        XCTAssertEqual(s.map(\.ad), ["K", "b.jpg", "c.jpg", "a.jpg"]) // klasör yine üstte
+    }
+
 }

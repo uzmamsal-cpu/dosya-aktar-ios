@@ -13,14 +13,18 @@ Tailscale üzerinden çalışır; mobil veride de olur (bilgisayar açıkken).
 3. İlk açılışta PIN'i girin (90 gün hatırlar).
 
 - **Telefona al:** seç → Telefona al. Fotoğraf/video Fotoğraflar'a, diğerleri Dosyalar › Dosya Aktar'a.
-- **Bakmak:** fotoğraf/videoya dokun → büyük açılır; iki parmakla ya da çift dokunarak büyüt.
+- **Bakmak:** fotoğraf/videoya dokun → büyük açılır; iki parmakla ya da çift dokunarak büyüt, sağa/sola kaydırınca sonraki.
+  PDF, Word, Excel'e dokun → telefona kaydetmeden açılır.
+- **Sırala:** klasörde sağ üstteki ok → Ada göre / En yeni üstte.
 - **Telefondan gönder:** klasöre gir → Telefondan gönder (ilk ekranda: Masaüstü › Telefondan).
-  Aynı adda dosya varsa üstüne yazmaz, "ad (1)" olur.
+  Aynı adda dosya varsa üstüne yazmaz, "ad (1)" olur. Düzenlenmiş fotoğrafın yalnız düzenlenmiş hâli gider.
+- **Başka uygulamadan:** WhatsApp, Mail… → Paylaş → Dosya Aktar → bilgisayarda Masaüstü › Telefondan.
 - Her dosya SHA-256 ile birebir karşılaştırılır; tutmayan kaydedilmez, yeniden gönderilir.
 - Bağlantı koparsa ya da uygulama kapanırsa aktarım kaldığı yerden sürer.
 - Sırada dosya varken ekran kendiliğinden kapanmaz (kilitli telefonda iOS aktarımı yavaşlatır).
 - Klasörde okunamayan (izin yok, yol çok uzun) bir şey varsa telefon kaç öğe alınamadığını söyler.
 - Aktarım sürerken bilgisayar (pildeyken de) uykuya geçmez.
+- Altta hız ve kalan süre yazar; uygulama kapalıyken bitince bildirim gelir. Telefon ısınırsa aktarım yavaşlatılır.
 
 ## Güvenlik
 - Program yalnız bu bilgisayarın içinden (127.0.0.1) dinler; dışarıya tek kapı Tailscale.

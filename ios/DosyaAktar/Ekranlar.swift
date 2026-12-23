@@ -1,5 +1,6 @@
 import Photos
 import PhotosUI
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -109,7 +110,9 @@ struct KlasorEkrani: View {
     @State private var dosyaSec = false
     @State private var uyari: String?
     @State private var bakilan: Oge?
+    @State private var belge: Oge? // PDF, Word… kaydetmeden bakılan
     @State private var siralanmis: [Oge] = [] // bir kez sıralanır: büyük klasörde her dokunuşta yeniden sıralanmasın
+    @AppStorage("yeniUstte") private var yeniUstte = false
 
     /// Telefondan gönderilenlerin gideceği klasör: açık klasör, ilk ekranda Masaüstü › Telefondan.
     var hedef: String? { yol.isEmpty ? liste?.varsayilan : yol }
@@ -126,6 +129,18 @@ struct KlasorEkrani: View {
         .task { await yukle() }
         .refreshable { await yukle() }
         .safeAreaInset(edge: .bottom, spacing: 0) { if hedef != nil { islemler } }
+        .toolbar {
+            if !yol.isEmpty {
+                Menu {
+                    Picker("Sırala", selection: $yeniUstte) {
+                        Text("Ada göre").tag(false)
+                        Text("En yeni üstte").tag(true)
+                    }
+                } label: { Image(systemName: "arrow.up.arrow.down") }
+                .accessibilityLabel("Sırala")
+            }
+        }
+        .onChange(of: yeniUstte) { y in if let l = liste { siralanmis = Self.sirala(l.ogeler, kok: yol.isEmpty, yeni: y) } }
         .confirmationDialog("Telefondan gönder", isPresented: $nereden) {
             Button("Fotoğraflar'dan") { Task { await fotoIzni() } }
             Button("Dosyalar'dan") { dosyaSec = true }
@@ -141,15 +156,25 @@ struct KlasorEkrani: View {
         .fileImporter(isPresented: $dosyaSec, allowedContentTypes: [.item], allowsMultipleSelection: true) { sonuc in
             if case .success(let urller) = sonuc, let hedef { Task { await Aktarim.shared.dosyalardan(urller, pcKlasor: hedef) } }
         }
-        .sheet(item: $bakilan) { o in Onizleme(oge: o) { al([o]) } }
+        .sheet(item: $bakilan) { o in
+            // sağa/sola kaydırınca klasördeki öteki fotoğraflar (dokunulanın çevresinde en çok 50'şer)
+            let medya = siralanmis.filter { Onizlemeler.shared.resimli($0) }
+            let i = medya.firstIndex(of: o) ?? 0
+            Onizleme(ogeler: medya.isEmpty ? [o] : Array(medya[max(0, i - 50)...min(medya.count - 1, i + 50)]), ilk: o) { al([$0]) }
+        }
+        .sheet(item: $belge) { o in BelgeEkrani(oge: o) { al([o]) } }
         .alert(uyari ?? "", isPresented: Binding(get: { uyari != nil }, set: { if !$0 { uyari = nil } })) {
             Button("Tamam") {}
         }
     }
 
     /// Klasörler önce, adlar Finder gibi (2 < 10). İlk ekranın (Masaüstü, sürücüler) sırası korunur.
-    static func sirala(_ ogeler: [Oge], kok: Bool) -> [Oge] {
-        kok ? ogeler : ogeler.sorted { $0.klasor != $1.klasor ? $0.klasor : $0.ad.localizedStandardCompare($1.ad) == .orderedAscending }
+    static func sirala(_ ogeler: [Oge], kok: Bool, yeni: Bool = false) -> [Oge] {
+        kok ? ogeler : ogeler.sorted {
+            if $0.klasor != $1.klasor { return $0.klasor }
+            if yeni, ($0.tarih ?? 0) != ($1.tarih ?? 0) { return ($0.tarih ?? 0) > ($1.tarih ?? 0) }
+            return $0.ad.localizedStandardCompare($1.ad) == .orderedAscending
+        }
     }
 
     @ViewBuilder func satir(_ o: Oge) -> some View {
@@ -178,7 +203,7 @@ struct KlasorEkrani: View {
         } else {
             // Resmi olan dosyaya dokununca büyük açılır; diğerleri dokununca seçilir
             icerik.contentShape(Rectangle()).onTapGesture {
-                if Onizlemeler.shared.resimli(o) { bakilan = o } else if !yol.isEmpty { degistir(o.yol) }
+                if Onizlemeler.shared.resimli(o) { bakilan = o } else if belgeMi(o) { belge = o } else if !yol.isEmpty { degistir(o.yol) }
             }
         }
     }
@@ -229,7 +254,8 @@ struct KlasorEkrani: View {
     func yukle() async {
         do {
             let l = try await Sunucu.shared.liste(yol)
-            siralanmis = Self.sirala(l.ogeler, kok: yol.isEmpty)
+            if let v = l.varsayilan { UserDefaults.standard.set(v, forKey: Aktarim.varsayilanAnahtari) }
+            siralanmis = Self.sirala(l.ogeler, kok: yol.isEmpty, yeni: yeniUstte)
             secili.formIntersection(l.ogeler.map(\.yol)) // bilgisayarda silinen seçili kalmasın (düğmedeki sayı doğru olsun)
             liste = l
             hata = nil
@@ -264,9 +290,14 @@ struct AktarimCubugu: View {
                     Image(systemName: !suren.isEmpty ? "arrow.up.arrow.down.circle"
                           : eksik ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
                         .foregroundStyle(!suren.isEmpty ? Color.blue : eksik ? Color.orange : Color.green)
-                    Text(!suren.isEmpty ? "\(suren.count) aktarım sürüyor" + (hatali > 0 ? " · \(hatali) olmadı" : "")
-                         : hatali > 0 ? "\(hatali) aktarım olmadı" : a.uyari ?? "Hepsi birebir doğrulandı")
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(!suren.isEmpty ? "\(suren.count) aktarım sürüyor" + (hatali > 0 ? " · \(hatali) olmadı" : "")
+                             : hatali > 0 ? "\(hatali) aktarım olmadı" : a.uyari ?? "Hepsi birebir doğrulandı")
+                            .lineLimit(1)
+                        if !suren.isEmpty, let alt = a.sicak ? "Telefon ısındı, yavaşlatıldı" : a.hizYazisi {
+                            Text(alt).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
                     Spacer()
                     if !suren.isEmpty {
                         ProgressView(value: suren.map(\.oran).reduce(0, +) / Double(suren.count)).frame(width: 90)
@@ -412,58 +443,151 @@ struct KucukResim: View {
 }
 
 /// Dokunulan fotoğraf/video büyük görünür; istenirse telefona alınır.
+/// Fotoğraf önizlemesi: sağa/sola kaydırınca sonraki fotoğraf; altta görünenin "Telefona al"ı.
 struct Onizleme: View {
-    let oge: Oge
-    let al: () -> Void
-    @State private var resim: UIImage?
-    @State private var yok = false
+    let ogeler: [Oge]
+    let al: (Oge) -> Void
+    @State private var suan: String
     @Environment(\.dismiss) private var kapat
 
-    init(oge: Oge, al: @escaping () -> Void) {
-        self.oge = oge
+    init(ogeler: [Oge], ilk: Oge, al: @escaping (Oge) -> Void) {
+        self.ogeler = ogeler
         self.al = al
-        _resim = State(initialValue: Onizlemeler.shared.hazir(oge, 160)) // büyüğü gelene kadar küçüğü
+        _suan = State(initialValue: ilk.id)
     }
+
+    var oge: Oge? { ogeler.first { $0.id == suan } }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                Group {
-                    if let resim, videoMu(oge.ad) {
-                        Image(uiImage: resim).resizable().scaledToFit().overlay {
-                            Image(systemName: "play.circle.fill").font(.system(size: 56)).foregroundStyle(.white).shadow(radius: 4)
-                        }
-                    } else if let resim {
-                        YakinlasanResim(resim: resim) // iki parmakla ya da çift dokunarak büyür
-                    } else if yok {
-                        Image(systemName: simge(oge.ad)).font(.system(size: 64)).foregroundStyle(.secondary)
-                    } else {
-                        ProgressView()
-                    }
+                TabView(selection: $suan) {
+                    ForEach(ogeler) { o in OnizlemeResmi(oge: o, gorunen: o.id == suan).tag(o.id) }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if videoMu(oge.ad) { Text("Videoyu izlemek için telefona alın").font(.caption).foregroundStyle(.secondary) }
-                Button { al(); kapat() } label: {
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                if let oge, videoMu(oge.ad) { Text("Videoyu izlemek için telefona alın").font(.caption).foregroundStyle(.secondary) }
+                Button { if let oge { al(oge) }; kapat() } label: {
                     Label("Telefona al", systemImage: "arrow.down").font(.headline).frame(maxWidth: .infinity).padding(8)
                 }
                 .buttonStyle(.borderedProminent)
             }
             .padding()
+            .navigationTitle(oge?.ad ?? "")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Kapat") { kapat() } } }
+        }
+    }
+}
+
+struct OnizlemeResmi: View {
+    let oge: Oge
+    let gorunen: Bool
+    @State private var resim: UIImage?
+    @State private var yok = false
+
+    init(oge: Oge, gorunen: Bool) {
+        self.oge = oge
+        self.gorunen = gorunen
+        _resim = State(initialValue: Onizlemeler.shared.hazir(oge, 160)) // büyüğü gelene kadar küçüğü
+    }
+
+    var body: some View {
+        Group {
+            if let resim, videoMu(oge.ad) {
+                Image(uiImage: resim).resizable().scaledToFit().overlay {
+                    Image(systemName: "play.circle.fill").font(.system(size: 56)).foregroundStyle(.white).shadow(radius: 4)
+                }
+            } else if let resim {
+                YakinlasanResim(resim: resim, gorunen: gorunen) // iki parmakla ya da çift dokunarak büyür
+            } else if yok {
+                Image(systemName: simge(oge.ad)).font(.system(size: 64)).foregroundStyle(.secondary)
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: oge.id) {
+            if let b = await Onizlemeler.shared.resim(oge, 1600) { resim = b } else { yok = resim == nil }
+        }
+    }
+}
+
+/// Telefonda kaydetmeden bakılabilen belgeler (Dosyalar'ın önizlemesiyle açılır).
+func belgeMi(_ o: Oge) -> Bool {
+    let u = (o.ad as NSString).pathExtension.lowercased()
+    return (o.boyut ?? 0) <= Sunucu.bakmaSiniri && ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "rtf",
+        "pages", "numbers", "key", "htm", "html", "md", "json", "xml", "log"].contains(u)
+}
+
+/// PDF, Word, Excel…: geçici olarak iner (birebir doğrulanır), telefona kaydedilmeden açılır.
+struct BelgeEkrani: View {
+    let oge: Oge
+    let al: () -> Void
+    @State private var dosya: URL?
+    @State private var hata: String?
+    @Environment(\.dismiss) private var kapat
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Group {
+                    if let dosya {
+                        VStack(spacing: 4) {
+                            Bakici(url: dosya)
+                            Text("Telefona kaydedilmedi, yalnız bakılıyor").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("belgeAcik")
+                        }
+                    } else if let hata {
+                        Text(hata).foregroundStyle(.red).multilineTextAlignment(.center)
+                    } else {
+                        ProgressView("Açılıyor…")
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Button { al(); kapat() } label: {
+                    Label("Telefona al", systemImage: "arrow.down").font(.headline).frame(maxWidth: .infinity).padding(8)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.horizontal)
+            }
+            .padding(.bottom)
             .navigationTitle(oge.ad)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Kapat") { kapat() } } }
             .task {
-                if let b = await Onizlemeler.shared.resim(oge, 1600) { resim = b } else { yok = resim == nil }
+                do { dosya = try await Sunucu.shared.bakmaIcin(oge) } catch { hata = error.localizedDescription }
             }
         }
+    }
+}
+
+struct Bakici: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let q = QLPreviewController()
+        q.dataSource = context.coordinator
+        return q
+    }
+    func updateUIViewController(_ q: QLPreviewController, context: Context) {}
+    func makeCoordinator() -> Kaynak { Kaynak(url: url) }
+
+    final class Kaynak: NSObject, QLPreviewControllerDataSource {
+        let url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
     }
 }
 
 /// Önizlemedeki fotoğraf: iki parmakla büyür (5 kata kadar), çift dokununca yakınlaşır / eski hâline döner.
 struct YakinlasanResim: UIViewRepresentable {
     let resim: UIImage
+    var gorunen = true
     func makeUIView(context: Context) -> ResimKaydirma { ResimKaydirma() }
-    func updateUIView(_ v: ResimKaydirma, context: Context) { v.resim.image = resim }
+    func updateUIView(_ v: ResimKaydirma, context: Context) {
+        v.resim.image = resim
+        v.accessibilityIdentifier = gorunen ? "buyukResim" : nil // kaydırmadaki komşu sayfalar karışmasın
+    }
 }
 
 final class ResimKaydirma: UIScrollView, UIScrollViewDelegate {
@@ -482,7 +606,6 @@ final class ResimKaydirma: UIScrollView, UIScrollViewDelegate {
         cift.numberOfTapsRequired = 2
         addGestureRecognizer(cift)
         isAccessibilityElement = true
-        accessibilityIdentifier = "buyukResim"
         accessibilityLabel = "Fotoğraf"
         accessibilityValue = "1.0"
     }
