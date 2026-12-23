@@ -130,6 +130,7 @@ struct KlasorEkrani: View {
     @State private var dosyaSec = false
     @State private var uyari: String?
     @State private var yeniler: ([String], Date)? // "Yeni çekilenler" onayı bekleyen
+    @State private var buyukAlim: Aktarim.Alinacak? // büyük klasör indirme onayı bekleyen
     @State private var bakilan: Oge?
     @State private var belge: Oge? // PDF, Word… kaydetmeden bakılan
     @State private var siralanmis: [Oge] = [] // bir kez sıralanır: büyük klasörde her dokunuşta yeniden sıralanmasın
@@ -209,6 +210,11 @@ struct KlasorEkrani: View {
             Button("Yeni çekilenler") { Task { await yeniCekilenler() } }
             Button("Fotoğraflar'dan") { Task { await fotoIzni() } }
             Button("Dosyalar'dan") { dosyaSec = true }
+        }
+        .alert(buyukAlim.map { "\($0.gorevler.count) dosya, \(ByteCountFormatter.string(fromByteCount: $0.bayt, countStyle: .file)) indirilsin mi?" } ?? "",
+               isPresented: Binding(get: { buyukAlim != nil }, set: { if !$0 { buyukAlim = nil } }), presenting: buyukAlim) { a in
+            Button("İndir") { var b = a; b.kusak = nil; Task { await Aktarim.shared.kuyrugaAl(b) } }
+            Button("Vazgeç", role: .cancel) {}
         }
         .alert("\(yeniler?.0.count ?? 0) yeni fotoğraf/video gönderilsin mi?",
                isPresented: Binding(get: { yeniler != nil }, set: { if !$0 { yeniler = nil } }), presenting: yeniler) { y in
@@ -360,7 +366,9 @@ struct KlasorEkrani: View {
         }
         Task {
             if medya { _ = await PHPhotoLibrary.requestAuthorization(for: .addOnly) }
-            await Aktarim.shared.alVeUyar(ogeler, fotograflara: true)
+            guard let a = await Aktarim.shared.alinacaklarVeUyar(ogeler, fotograflara: true) else { return }
+            if a.buyuk && ogeler.contains(where: \.klasor) { buyukAlim = a } // mobil veride yanlışlıkla dev klasör inmesin
+            else { await Aktarim.shared.kuyrugaAl(a) }
         }
     }
 

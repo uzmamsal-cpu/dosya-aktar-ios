@@ -60,6 +60,23 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertEqual(tarih.timeIntervalSince1970, 1_700_000_000, accuracy: 1)
     }
 
+    func testBuyukKlasorSorulur() async throws {
+        let a = Aktarim(ayar: .default)
+        let l = try await Sunucu.shared.liste(klasor)
+        let o = try XCTUnwrap(l.ogeler.first { $0.ad == "Klasör" })
+        let k = try await a.alinacaklar([o], fotograflara: false)
+        XCTAssertEqual(k.gorevler.count, 2)
+        XCTAssertEqual(k.bayt, Int64("şçğüöı".utf8.count + "artı ve".utf8.count))
+        XCTAssertFalse(k.buyuk)
+        var b = k
+        b.bayt = 2 << 30
+        XCTAssertTrue(b.buyuk)
+        b.kusak = -1 // listelenirken Durdur'a basıldı: eklenmez
+        await a.kuyrugaAl(b)
+        let bos = await MainActor.run { a.satirlar.isEmpty }
+        XCTAssertTrue(bos)
+    }
+
     func testKlasorYapisiKorunur() async throws {
         let a = Aktarim(ayar: .default)
         let l = try await Sunucu.shared.liste(klasor)

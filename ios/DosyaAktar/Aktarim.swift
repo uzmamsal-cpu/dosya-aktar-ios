@@ -50,6 +50,7 @@ extension Gorev {
     }
 }
 
+// Geçmiş dosyasında saklanır: yeni alan eklenirse Optional olmalı (yoksa eski geçmiş çözülemez, silinir).
 struct Satir: Identifiable, Equatable, Codable {
     var gorev: Gorev
     var ad: String
@@ -125,6 +126,7 @@ final class Aktarim: NSObject, ObservableObject {
     private var hazirlanacak: [Gorev] = []     // Fotoğraflar'dan dışarı alınacaklar
     private var hazirlaniyor = false { didSet { ekraniAyarla() } }
     private var durdurulan: Set<String> = []
+    private var durdurulanDevam: [String: Data] = [:] // Durdur'da yarım kalan indirme: Yeniden dene kaldığı yerden sürer
     private var kusak = 0                      // Durdur'a her basışta artar: o an hazırlanan seçimin kalanı da durur
     private var yerelIs: Set<String> = [] { didSet { ekraniAyarla() } } // telefonda hazırlanan/doğrulanan (canlı görevi yok ama sürüyor)
     private var sonHareket = Date()            // son ilerleme, bitiş ya da yeni iş
@@ -291,10 +293,16 @@ final class Aktarim: NSObject, ObservableObject {
     }
 
     func alVeUyar(_ ogeler: [Oge], fotograflara: Bool) async {
-        do { try await al(ogeler, fotograflara: fotograflara) } catch {
+        if let a = await alinacaklarVeUyar(ogeler, fotograflara: fotograflara) { await kuyrugaAl(a) }
+    }
+
+    /// Hata olursa söyler (PIN ya da uyarı), nil döner.
+    func alinacaklarVeUyar(_ ogeler: [Oge], fotograflara: Bool) async -> Alinacak? {
+        do { return try await alinacaklar(ogeler, fotograflara: fotograflara) } catch {
             await MainActor.run {
                 if case SunucuHatasi.pinGerekli = error { pinGerekli = true } else { uyari = error.localizedDescription }
             }
+            return nil
         }
     }
 
@@ -366,6 +374,7 @@ final class Aktarim: NSObject, ObservableObject {
             if s.tur == .gonder && !s.gorev.kaynak.isEmpty { Sunucu.shared.parcaSil(klasor: s.gorev.klasor, parca: s.gorev.parca) }
         }
         satirlar.removeAll { $0.bitti }
+        durdurulanDevam.removeAll() // silinen satırların yarım indirmesi sürdürülmeyecek
         dizinKur()
         kayitPlanla()
     }
@@ -380,7 +389,15 @@ final class Aktarim: NSObject, ObservableObject {
         hazirlanacak.removeAll()
         for g in bekleyen { bitir(g, hata: "Durduruldu") }
         Fotograf.iptal()
-        oturum.getAllTasks { $0.forEach { $0.cancel() } }
+        oturum.getAllTasks { gorevler in
+            for t in gorevler {
+                guard let d = t as? URLSessionDownloadTask, let g = Self.gorev(t), g.tur == .al else { t.cancel(); continue }
+                d.cancel { veri in // shortcut: yalnız bellekte; uygulama kapanırsa Yeniden dene baştan indirir
+                    guard let veri else { return }
+                    DispatchQueue.main.async { self.durdurulanDevam[g.kimlik] = veri }
+                }
+            }
+        }
     }
 
     /// Olmayanları baştan değil, kaldıkları yerden yeniden başlatır.
@@ -545,30 +562,48 @@ final class Aktarim: NSObject, ObservableObject {
     /// Döner: klasörlerde okunamadığı için alınamayan öğe sayısı (kullanıcıya söylenir).
     @discardableResult
     func al(_ ogeler: [Oge], fotograflara: Bool) async throws -> Int {
+        let a = try await alinacaklar(ogeler, fotograflara: fotograflara)
+        await kuyrugaAl(a)
+        return a.atlanan
+    }
+
+    /// Bilgisayardan alınacaklar (klasörlerin içi bilgisayardan sorulur): büyükse kuyruğa eklemeden önce sorulabilsin.
+    struct Alinacak {
+        var gorevler: [Gorev]
+        var atlanan: Int
+        var bayt: Int64
+        var kusak: Int? // nil: kullanıcı onayladı, arada Durdur'a basılmış olsa da eklenir
+        var buyuk: Bool { gorevler.count > 200 || bayt > 1 << 30 }
+    }
+
+    func alinacaklar(_ ogeler: [Oge], fotograflara: Bool) async throws -> Alinacak {
         let k = await MainActor.run { kusak }
-        var liste: [Gorev] = []
-        var atlanan = 0
+        var a = Alinacak(gorevler: [], atlanan: 0, bayt: 0, kusak: k)
         for o in ogeler {
             if o.klasor {
                 let agac = try await Sunucu.shared.agac(o.yol)
-                atlanan += agac.atlanan ?? 0
+                a.atlanan += agac.atlanan ?? 0
                 for d in agac.dosyalar {
-                    liste.append(Gorev(tur: .al, ad: (d.goreli as NSString).lastPathComponent, kaynak: d.yol,
-                                       klasor: (d.goreli as NSString).deletingLastPathComponent, fotograflara: false)) // klasör Dosyalar'da bir arada kalır
+                    a.gorevler.append(Gorev(tur: .al, ad: (d.goreli as NSString).lastPathComponent, kaynak: d.yol,
+                                            klasor: (d.goreli as NSString).deletingLastPathComponent, fotograflara: false)) // klasör Dosyalar'da bir arada kalır
+                    a.bayt += d.boyut
                 }
             } else {
-                liste.append(Gorev(tur: .al, ad: o.ad, kaynak: o.yol, klasor: "", fotograflara: fotograflara))
+                a.gorevler.append(Gorev(tur: .al, ad: o.ad, kaynak: o.yol, klasor: "", fotograflara: fotograflara))
+                a.bayt += o.boyut ?? 0
             }
         }
-        let hepsi = liste, alinamayan = atlanan
+        return a
+    }
+
+    func kuyrugaAl(_ a: Alinacak) async {
         await MainActor.run {
-            guard kusak == k else { return } // klasör listelenirken Durdur'a basıldı
-            satirlariEkle(hepsi)
-            sira.append(contentsOf: hepsi.reversed())
+            guard a.kusak == nil || kusak == a.kusak else { return } // klasör listelenirken Durdur'a basıldı
+            satirlariEkle(a.gorevler)
+            sira.append(contentsOf: a.gorevler.reversed())
             siradakiler()
-            if alinamayan > 0 { uyari = "\(alinamayan) öğe alınamadı (kısayol, uzun yol ya da izin yok)" }
+            if a.atlanan > 0 { uyari = "\(a.atlanan) öğe alınamadı (kısayol, uzun yol ya da izin yok)" }
         }
-        return atlanan
     }
 
     /// Fotoğraflar'dan seçilenler: her biri aslı gibi dışarı alınır (sırayla, telefon ısınmasın), sonra gider.
@@ -727,7 +762,7 @@ final class Aktarim: NSObject, ObservableObject {
             if let tarih = g.tarih { r.setValue(String(tarih), forHTTPHeaderField: "X-Tarih") }
             t = oturum.uploadTask(with: r, fromFile: Self.giden.appendingPathComponent(g.konum > 0 ? g.kaynak + ".devam" : g.kaynak))
         case .al:
-            t = devam.map { oturum.downloadTask(withResumeData: $0) }
+            t = (devam ?? durdurulanDevam.removeValue(forKey: g.kimlik)).map { oturum.downloadTask(withResumeData: $0) }
                 ?? oturum.downloadTask(with: Sunucu.shared.istek("/api/indir", [("yol", g.kaynak)]))
         }
         t.taskDescription = String(data: try! JSONEncoder().encode(g), encoding: .utf8)
