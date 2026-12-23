@@ -257,6 +257,39 @@ class Aktarma(Temel):
         self.assertEqual(v["atlanan"], 2)  # görünür bağ + bozuk ad
         self.assertNotIn("x.txt", " ".join(d["goreli"] for d in v["dosyalar"]))
 
+    @unittest.skipUnless(os.name == "nt", "Windows paylaşımsız açma")
+    def test_kilitli_ayni_adli_dosya_varken_ad_1_olur(self):
+        import ctypes
+        c, yol, veri = self.giris(), os.path.join(self.kok, "teklif.xlsx"), os.urandom(5000)
+        with open(yol, "wb") as f:
+            f.write(os.urandom(5000))
+        k32 = ctypes.windll.kernel32
+        k32.CreateFileW.restype = ctypes.c_void_p
+        tut = k32.CreateFileW(yol, 0x80000000, 0, None, 3, 0, None)  # okuma, paylaşım yok (Excel açmış gibi)
+        self.assertNotEqual(tut, ctypes.c_void_p(-1).value)
+        try:
+            kod, v = self.yukle(c, "teklif.xlsx", b"", sha=hashlib.sha256(veri).hexdigest(), uc="/api/yukle/durum",
+                                yontem="GET", parca="8" * 32, toplam=len(veri))
+            self.assertEqual((kod, v["konum"]), (200, 0))
+            kod, v = self.yukle(c, "teklif.xlsx", veri, parca="8" * 32, konum=0, toplam=len(veri))
+            self.assertEqual((kod, v["ad"]), (200, "teklif (1).xlsx"))
+        finally:
+            k32.CloseHandle(ctypes.c_void_p(tut))
+        self.assertFalse([a for a in os.listdir(self.kok) if a.endswith(aktar.PARCA)])
+
+    def test_yazilan_yarim_dosyayi_durum_silmez(self):
+        yarim = os.path.join(self.kok, "9" * 32 + aktar.PARCA)
+        with open(yarim, "wb") as f:
+            f.write(b"x" * 1000)
+        with aktar._suren_kilidi:
+            aktar._suren.add(yarim)  # şu an gönderiliyor
+        try:
+            with mock.patch.object(aktar.os.path, "exists", return_value=False):  # "yok" gördükten hemen sonra yazıldı
+                aktar.yazma_dene(self.kok, "9" * 32)
+        finally:
+            aktar._suren.discard(yarim)
+        self.assertEqual(os.path.getsize(yarim), 1000)
+
     def test_parca_uzantili_ad_korunur(self):
         c = self.giris()
         k1, v1 = self.yukle(c, "foto" + aktar.PARCA, b"bir")

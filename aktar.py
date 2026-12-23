@@ -309,8 +309,11 @@ def ayni_dosya(klasor, ad, boyut, sha):
             st = os.stat(yol)
         except OSError:
             return None
-        if stat.S_ISREG(st.st_mode) and st.st_size == boyut and dosya_ozeti(yol, st) == sha:
-            return aday
+        try:
+            if stat.S_ISREG(st.st_mode) and st.st_size == boyut and dosya_ozeti(yol, st) == sha:
+                return aday
+        except OSError:
+            pass  # başka program kilitlemiş, okunamıyor: aynısı sayılmaz, gelen "ad (1)" olur
         aday = f"{kok} ({i}){uzanti}"
     return None
 
@@ -363,14 +366,17 @@ def gizle(yol, gizli_olsun=True):
 def yazma_dene(klasor, parca):
     """Klasöre yazılabiliyor mu: yazılamıyorsa telefon boşuna MB'larca veri göndermesin, sebebi baştan öğrensin."""
     yol = os.path.join(klasor, parca + PARCA)
-    vardi = os.path.exists(yol)
-    try:
-        with open(yol, "ab"):
-            pass
-        if not vardi:
-            _sil(yol)
-    except OSError as e:
-        raise dosya_hatasi(e)
+    with _suren_kilidi:  # kilit içinde: o an yazılan yarım dosya "denemeden kalan" sanılıp silinmesin
+        if yol in _suren:
+            return  # yazılıyor: klasör yazılabilir demek
+        vardi = os.path.exists(yol)
+        try:
+            with open(yol, "ab"):
+                pass
+            if not vardi:
+                _sil(yol)
+        except OSError as e:
+            raise dosya_hatasi(e)
 
 
 _son_uyanik = [0.0]
