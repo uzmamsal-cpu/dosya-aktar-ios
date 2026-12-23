@@ -121,10 +121,15 @@ struct KlasorEkrani: View {
     @State private var siralanmis: [Oge] = [] // bir kez sıralanır: büyük klasörde her dokunuşta yeniden sıralanmasın
     @AppStorage("yeniUstte") private var yeniUstte = false
     @AppStorage("sabitler") private var sabitlerMetni = ""
+    @State private var aranan = ""
+    @State private var bulunan: [Oge]? // nil: arama yok
+    @State private var aramaKesik = false
 
     static let sonYol = "son:" // "Son dosyalar" ekranı (bilgisayardaki bir yol değil)
     var son: Bool { yol == Self.sonYol }
     var klasorde: Bool { !yol.isEmpty && !son }
+    var secilebilir: Bool { !yol.isEmpty || bulunan != nil } // ilk ekranda yalnız arama sonucu seçilir
+    var gorunen: [Oge] { bulunan ?? siralanmis }
 
     /// Telefondan gönderilenlerin gideceği klasör: açık klasör, ilk ekranda Masaüstü › Telefondan.
     var hedef: String? { yol.isEmpty ? liste?.varsayilan : son ? nil : yol }
@@ -132,13 +137,18 @@ struct KlasorEkrani: View {
     var body: some View {
         List {
             if let hata { Text(hata).foregroundStyle(.red) }
-            ForEach(siralanmis) { satir($0) }
-            if liste?.ogeler.isEmpty == true { Text(son ? "Son 7 günde kaydedilen dosya yok" : "Klasör boş").foregroundStyle(.secondary) }
+            ForEach(gorunen) { satir($0) }
+            if bulunan?.isEmpty == true { Text("Bulunamadı").foregroundStyle(.secondary) }
+            if bulunan != nil && aramaKesik { Text("Çok fazla klasör var, bir alt klasöre girip arayın").font(.caption).foregroundStyle(.secondary) }
+            if bulunan == nil, liste?.ogeler.isEmpty == true { Text(son ? "Son 7 günde kaydedilen dosya yok" : "Klasör boş").foregroundStyle(.secondary) }
         }
         .listStyle(.plain)
         .navigationTitle(liste?.ad ?? (yol.isEmpty ? "Bilgisayar" : son ? "Son dosyalar" : (yol as NSString).lastPathComponent))
         .navigationBarTitleDisplayMode(.inline)
         .task { await yukle() }
+        .searchable(text: $aranan, prompt: yol.isEmpty || son ? "Masaüstü, Belgeler… içinde ara" : "Bu klasörde ara")
+        .autocorrectionDisabled()
+        .task(id: aranan) { await aramaYap() }
         .refreshable { await yukle() }
         .safeAreaInset(edge: .bottom, spacing: 0) { if hedef != nil || !secili.isEmpty { islemler } }
         .toolbar {
@@ -175,7 +185,7 @@ struct KlasorEkrani: View {
         }
         .sheet(item: $bakilan) { o in
             // sağa/sola kaydırınca klasördeki öteki fotoğraflar (dokunulanın çevresinde en çok 50'şer)
-            let medya = siralanmis.filter { Onizlemeler.shared.resimli($0) }
+            let medya = gorunen.filter { Onizlemeler.shared.resimli($0) }
             let i = medya.firstIndex(of: o) ?? 0
             Onizleme(ogeler: medya.isEmpty ? [o] : Array(medya[max(0, i - 50)...min(medya.count - 1, i + 50)]), ilk: o) { al([$0]) }
         }
@@ -209,7 +219,7 @@ struct KlasorEkrani: View {
                 if let alt = altYazi(o) { Text(alt).font(.caption).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 8)
-            if !yol.isEmpty {
+            if secilebilir {
                 Button { degistir(o.yol) } label: {
                     Image(systemName: secili.contains(o.yol) ? "checkmark.circle.fill" : "circle").font(.title2)
                 }
@@ -231,7 +241,7 @@ struct KlasorEkrani: View {
         } else {
             // Resmi olan dosyaya dokununca büyük açılır; diğerleri dokununca seçilir
             icerik.contentShape(Rectangle()).onTapGesture {
-                if Onizlemeler.shared.resimli(o) { bakilan = o } else if belgeMi(o) { belge = o } else if !yol.isEmpty { degistir(o.yol) }
+                if Onizlemeler.shared.resimli(o) { bakilan = o } else if belgeMi(o) { belge = o } else if secilebilir { degistir(o.yol) }
             }
         }
     }
@@ -245,7 +255,7 @@ struct KlasorEkrani: View {
                 }
                 .buttonStyle(.borderedProminent)
             } else {
-                Button { al((liste?.ogeler ?? []).filter { secili.contains($0.yol) }) } label: {
+                Button { al(seciliOgeler) } label: {
                     Label("Telefona al (\(secili.count))", systemImage: "arrow.down").font(.headline).frame(maxWidth: .infinity).padding(8)
                 }
                 .buttonStyle(.borderedProminent)
@@ -254,6 +264,31 @@ struct KlasorEkrani: View {
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    /// Seçilenler (arama sonucundan da seçilebilir); aynı dosya iki kez inmesin.
+    var seciliOgeler: [Oge] {
+        var gorulen = Set<String>()
+        return ((bulunan ?? []) + (liste?.ogeler ?? [])).filter { secili.contains($0.yol) && gorulen.insert($0.yol).inserted }
+    }
+
+    func aramaYap() async {
+        let q = aranan.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else {
+            if bulunan != nil { secili.formIntersection((liste?.ogeler ?? []).map(\.yol)) } // görünmeyen seçili kalmasın
+            bulunan = nil
+            return
+        }
+        try? await Task.sleep(nanoseconds: 600_000_000) // yazarken her harfte bilgisayar taranmasın
+        guard !Task.isCancelled else { return }
+        do {
+            let l = try await Sunucu.shared.ara(q, yol: son ? "" : yol)
+            guard !Task.isCancelled else { return }
+            bulunan = l.ogeler
+            aramaKesik = l.kesik ?? false
+        } catch {
+            if !Task.isCancelled { hataGoster(error) }
+        }
     }
 
     func degistir(_ y: String) {
@@ -305,10 +340,11 @@ struct KlasorEkrani: View {
 
     func altYazi(_ o: Oge) -> String? {
         if o.yol == Self.sonYol { return "Son 7 günde kaydedilenler" }
-        if son, let t = o.tarih { // hangi klasörde, ne zaman (saatiyle): "dün kaydettiğim teklif"
+        if son || bulunan != nil, let t = o.tarih { // hangi klasörde, ne zaman (saatiyle): "dün kaydettiğim teklif"
             let klasor = o.yol.split(separator: "\\").dropLast().last.map(String.init)
             let zaman = Date(timeIntervalSince1970: t).formatted(date: .abbreviated, time: .shortened)
-            return [klasor, ByteCountFormatter.string(fromByteCount: o.boyut ?? 0, countStyle: .file), zaman].compactMap { $0 }.joined(separator: " · ")
+            let boyut = o.klasor ? nil : ByteCountFormatter.string(fromByteCount: o.boyut ?? 0, countStyle: .file)
+            return [klasor, boyut, zaman].compactMap { $0 }.joined(separator: " · ")
         }
         let tarih = o.tarih.map { Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .omitted) }
         if o.klasor { return tarih }

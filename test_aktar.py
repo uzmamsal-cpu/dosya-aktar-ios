@@ -738,6 +738,33 @@ class Surdurme(Temel):
 
 
 class Liste(Temel):
+    def test_adla_arama(self):
+        for goreli in ("Teklif ÖLÇÜ 2026.pdf", "alt klasör/İş planı.docx", "alt klasör/ölçüler", "node_modules/olcu.txt"):
+            y = os.path.join(self.kok, *goreli.split("/"))
+            if goreli.endswith("ölçüler"):
+                os.makedirs(y)
+            else:
+                os.makedirs(os.path.dirname(y), exist_ok=True)
+                open(y, "w").close()
+        g = os.path.join(self.kok, "olcu gizli.txt")
+        open(g, "w").close()
+        subprocess.run(["attrib", "+h", g], check=True)
+        ad = lambda sorgu: sorted(o["ad"] for o in aktar.ara([self.kok], sorgu)[0])
+        self.assertEqual(ad("olcu"), ["Teklif ÖLÇÜ 2026.pdf", "ölçüler"])  # Türkçe harf, büyük/küçük farkı yok
+        self.assertEqual(ad("is plani"), ["İş planı.docx"])
+        self.assertEqual(ad("teklif 2026"), ["Teklif ÖLÇÜ 2026.pdf"])  # bütün kelimeler
+        self.assertEqual(ad("yok"), [])
+        self.assertTrue(aktar.ara([self.kok], "olcu", sure=-1)[1])
+        c = self.giris()
+        self.assertEqual(self.istek("GET", "/api/ara?q=olcu")[0], 401)
+        self.assertEqual(self.istek("GET", "/api/ara?q=o", cerez=c)[0], 400)
+        kod, _, govde = self.istek("GET", "/api/ara?q=olcu&yol=" + quote(self.kok), cerez=c)
+        self.assertEqual((kod, len(json.loads(govde)["ogeler"])), (200, 2))
+        self.assertEqual(self.istek("GET", "/api/ara?q=ayar&yol=" + quote(aktar.VERI), cerez=c)[0], 403)
+        with mock.patch.object(aktar, "ev_yerleri", lambda: [{"ad": "K", "yol": self.kok, "klasor": True}]):
+            kod, _, govde = self.istek("GET", "/api/ara?q=" + quote("iş"), cerez=c)
+        self.assertEqual([o["ad"] for o in json.loads(govde)["ogeler"]], ["İş planı.docx"])
+
     def test_son_dosyalar(self):
         def yaz(goreli, gun_once=0, veri=b"x"):
             y = os.path.join(self.kok, *goreli.split("/"))

@@ -25,6 +25,7 @@ struct Liste: Decodable {
     let ad: String
     let ogeler: [Oge]
     let varsayilan: String? // ilk ekrandan gönderilenlerin gittiği klasör (Masaüstü › Telefondan)
+    var kesik: Bool? = nil // arama / son dosyalar süre dolduğu için yarıda kaldı
 }
 
 struct Agac: Decodable {
@@ -113,6 +114,11 @@ final class Sunucu {
     /// Masaüstü, Belgeler, İndirilenler'de son 7 günde değişen dosyalar (yeniden eskiye).
     func son() async throws -> Liste {
         try JSONDecoder().decode(Liste.self, from: try await veri(istek("/api/son")).0)
+    }
+
+    /// Adla arama: klasörde ve alt klasörlerinde (ilk ekranda Masaüstü, Belgeler, İndirilenler, Resimler).
+    func ara(_ sorgu: String, yol: String) async throws -> Liste {
+        try JSONDecoder().decode(Liste.self, from: try await veri(istek("/api/ara", [("q", sorgu), ("yol", yol)])).0)
     }
 
     /// Bilgisayarda sağ tık → Gönder → Telefon ile gönderilenler.

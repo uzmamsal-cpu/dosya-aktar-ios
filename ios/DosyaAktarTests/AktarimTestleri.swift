@@ -712,6 +712,18 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertEqual(t, t.sorted(by: >))
     }
 
+    /// Adla arama: Türkçe harfsiz yazılan da bulunur; klasör de sonuç olabilir.
+    func testAdlaArama() async throws {
+        let l = try await Sunucu.shared.ara("NOT", yol: klasor)
+        XCTAssertTrue(l.ogeler.contains { $0.ad == "not.txt" })
+        let k = try await Sunucu.shared.ara("klasor", yol: klasor) // "Klasör"
+        XCTAssertTrue(k.ogeler.contains { $0.ad == "Klasör" && $0.klasor })
+        do {
+            _ = try await Sunucu.shared.ara("n", yol: klasor)
+            XCTFail("tek harfle aranmamalı")
+        } catch {}
+    }
+
     func testSabitler() {
         var m = Sabitler.degistir("", ad: "Teklifler", yol: "C:\\Teklifler")
         m = Sabitler.degistir(m, ad: "Çizim", yol: "D:\\Çizim")

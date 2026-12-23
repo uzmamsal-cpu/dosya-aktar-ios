@@ -211,11 +211,14 @@ def varsayilan_klasor():
     return os.path.join(os.path.expanduser("~"), "Desktop", "Telefondan")
 
 
-def yerler():
+def ev_yerleri():
     ev = os.path.expanduser("~")
     adlar = [("Masaüstü", "Desktop"), ("Belgeler", "Documents"), ("İndirilenler", "Downloads"), ("Resimler", "Pictures")]
-    sonuc = [{"ad": ad, "yol": os.path.join(ev, k), "klasor": True} for ad, k in adlar if os.path.isdir(os.path.join(ev, k))]
-    return sonuc + [{"ad": f"{s[0]}: sürücüsü", "yol": s, "klasor": True} for s in suruculer()]
+    return [{"ad": ad, "yol": os.path.join(ev, k), "klasor": True} for ad, k in adlar if os.path.isdir(os.path.join(ev, k))]
+
+
+def yerler():
+    return ev_yerleri() + [{"ad": f"{s[0]}: sürücüsü", "yol": s, "klasor": True} for s in suruculer()]
 
 
 def _icinde(yol, kok):
@@ -301,36 +304,68 @@ def son_kokleri():
     return [os.path.join(ev, k) for k in ("Desktop", "Documents", "Downloads") if os.path.isdir(os.path.join(ev, k))]
 
 
-def son_dosyalar(kokler, gun=7, en_cok=100, sure=3.0):
-    """Son `gun` günde değişen dosyalar, yeniden eskiye. Git klasörü olan yer (kod projesi) atlanır.
-    Çok büyük ağaçta `sure` saniyede durur; kesik=True döner."""
-    sinir, bitis, veri = time.time() - gun * 86400, time.monotonic() + sure, _veri_yolu()
-    bulunan, kesik = [], False
+def _tara(kokler, sure, bulunca, atla=(), proje_atla=False):
+    """Klasör ağaçlarındaki görünür öğeler için bulunca(e, st, klasor_mu). Gizli/sistem öğe, kısayol bağı,
+    programın veri klasörü atlanır. proje_atla: git klasörü olan yer (kod projesi) hiç gezilmez.
+    `sure` saniyede durur (çok büyük disk PC'yi yormasın); yarıda kaldıysa True döner."""
+    bitis, veri = time.monotonic() + sure, _veri_yolu()
     yigin = list(reversed(kokler))
     while yigin:
         if time.monotonic() > bitis:
-            kesik = True
-            break
+            return True
         try:
             girdiler = list(os.scandir(yigin.pop()))
         except OSError:
             continue
-        if any(e.name == ".git" for e in girdiler):
+        if proje_atla and any(e.name == ".git" for e in girdiler):
             continue
         for e in girdiler:
             try:
                 st = e.stat(follow_symlinks=False)  # Windows'ta klasör okunurken gelir, ayrıca diske gidilmez
-                if gizli(st) or e.is_symlink() or e.is_junction() or os.path.normcase(e.path) == veri:
+                if gizli(st) or e.is_symlink() or e.is_junction() or os.path.normcase(e.path) == veri \
+                        or e.name.endswith(PARCA) or not _gonderilebilir(e.path):
                     continue
-                if e.is_dir(follow_symlinks=False):
-                    if e.name not in SON_ATLA:
-                        yigin.append(e.path)
-                elif st.st_mtime >= sinir and os.path.splitext(e.name)[1][1:].lower() in SON_UZANTI \
-                        and not e.name.startswith("~$") and _gonderilebilir(e.path):
-                    bulunan.append({"ad": e.name, "yol": e.path, "klasor": False,
-                                    "boyut": st.st_size, "tarih": int(st.st_mtime)})
+                dizin = e.is_dir(follow_symlinks=False)
+                if dizin and e.name not in atla:
+                    yigin.append(e.path)
+                bulunca(e, st, dizin)
             except OSError:
                 continue
+    return False
+
+
+def _oge(e, st, dizin):
+    return {"ad": e.name, "yol": e.path, "klasor": dizin, "boyut": 0 if dizin else st.st_size, "tarih": int(st.st_mtime)}
+
+
+def son_dosyalar(kokler, gun=7, en_cok=100, sure=3.0):
+    """Son `gun` günde değişen belge/resim/çizim, yeniden eskiye; yarıda kaldıysa kesik=True."""
+    sinir, bulunan = time.time() - gun * 86400, []
+
+    def bulunca(e, st, dizin):
+        if not dizin and st.st_mtime >= sinir and os.path.splitext(e.name)[1][1:].lower() in SON_UZANTI \
+                and not e.name.startswith("~$"):
+            bulunan.append(_oge(e, st, dizin))
+    kesik = _tara(kokler, sure, bulunca, SON_ATLA, proje_atla=True)
+    bulunan.sort(key=lambda o: -o["tarih"])
+    return bulunan[:en_cok], kesik
+
+
+def sade(metin):
+    """Aramada büyük/küçük harf ve Türkçe harf farkı yok: "olcu" "Ölçü"yü, "is" "İŞ"i bulur."""
+    m = unicodedata.normalize("NFKD", metin.replace("ı", "i").replace("I", "i").lower())
+    return "".join(c for c in m if not unicodedata.combining(c))
+
+
+def ara(kokler, sorgu, en_cok=100, sure=3.0):
+    """Adında sorgudaki bütün kelimeler geçen dosya ve klasörler, yeniden eskiye; yarıda kaldıysa kesik=True."""
+    kelimeler, bulunan = sade(sorgu).split(), []
+
+    def bulunca(e, st, dizin):
+        ad = sade(e.name)
+        if all(k in ad for k in kelimeler):
+            bulunan.append(_oge(e, st, dizin))
+    kesik = _tara(kokler, sure, bulunca, {"node_modules", "__pycache__"})
     bulunan.sort(key=lambda o: -o["tarih"])
     return bulunan[:en_cok], kesik
 
@@ -699,7 +734,7 @@ class Isleyici(BaseHTTPRequestHandler):
                    ("PUT", "/api/yukle"): self._yukle, ("DELETE", "/api/yukle"): self._parca_sil,
                    ("GET", "/api/yukle/durum"): self._yukle_durum, ("GET", "/api/bekleyen"): self._bekleyen,
                    ("DELETE", "/api/bekleyen"): self._bekleyen_sil,
-                   ("GET", "/api/son"): self._son}.get((self.command, u.path))
+                   ("GET", "/api/son"): self._son, ("GET", "/api/ara"): self._ara}.get((self.command, u.path))
             if not yol:
                 raise Hata(404, "Yok")
             yol(q)
@@ -787,6 +822,19 @@ class Isleyici(BaseHTTPRequestHandler):
     def _son(self, q):
         ogeler, kesik = son_dosyalar(son_kokleri())
         self._json({"yol": "", "ust": None, "ad": "Son dosyalar", "ogeler": ogeler, "kesik": kesik})
+
+    def _ara(self, q):
+        sorgu = (q.get("q") or "").strip()
+        if len(sorgu) < 2 or len(sorgu) > 100:
+            raise Hata(400, "En az 2 harf yazın")
+        if q.get("yol"):
+            kokler = [yol_dogrula(q["yol"])]
+            if not os.path.isdir(kokler[0]):
+                raise Hata(404, "Klasör bulunamadı")
+        else:  # ilk ekran: Masaüstü, Belgeler, İndirilenler, Resimler (bütün disk değil)
+            kokler = [y["yol"] for y in ev_yerleri()]
+        ogeler, kesik = ara(kokler, sorgu)
+        self._json({"yol": "", "ust": None, "ad": "Arama", "ogeler": ogeler, "kesik": kesik})
 
     def _bekleyen(self, q):
         """Bilgisayardan telefona gönderilenler: telefon açılınca bunları kendiliğinden alır."""

@@ -82,6 +82,16 @@ final class OnizlemeTesti: XCTestCase {
         XCTAssertFalse(app.staticTexts["Son 7 günde kaydedilen dosya yok"].exists, "Son dosyalar boş")
         XCTAssertGreaterThan(app.collectionViews.firstMatch.cells.count, 1)
         ekran(app, "12-son-dosyalar")
+        // Adla arama (ilk ekrana dönüp deneme klasörüne gir, orada ara)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let aramaKutusu = app.searchFields.firstMatch
+        if !aramaKutusu.waitForExistence(timeout: 5) { app.collectionViews.firstMatch.swipeDown() }
+        XCTAssertTrue(aramaKutusu.waitForExistence(timeout: 5), "arama kutusu yok")
+        aramaKutusu.tap()
+        aramaKutusu.typeText("klasor")
+        XCTAssertTrue(app.staticTexts["Klasör"].waitForExistence(timeout: 20), "arama sonucu gelmedi")
+        sleep(1)
+        ekran(app, "13-arama")
     }
 
     /// Apple'ın tam ekran önizlemesindeki "Bitti" düğmesi (dil İngilizce ya da Türkçe olabilir).

@@ -93,6 +93,8 @@ def mac_onizleme(yol, boyut):
 
 aktar.onizleme = mac_onizleme
 aktar.son_kokleri = lambda: [KLASOR]  # "Son dosyalar" deneme klasörünü tarar (Mac'in Masaüstü değil)
+_ev_yerleri = aktar.ev_yerleri  # ilk ekranda deneme klasörü de görünür; oradaki arama onu da tarar
+aktar.ev_yerleri = lambda: [{"ad": "Deneme", "yol": KLASOR, "klasor": True}] + _ev_yerleri()
 
 aktar.Isleyici._kimlik_tamam = lambda self: True
 depo = aktar.Depo("/tmp/dosya-aktar-veri/ayar.json")
