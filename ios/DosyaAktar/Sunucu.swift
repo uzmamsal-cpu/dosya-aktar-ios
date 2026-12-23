@@ -110,6 +110,17 @@ final class Sunucu {
         try JSONDecoder().decode(Liste.self, from: try await veri(istek("/api/liste", [("yol", yol)])).0)
     }
 
+    /// Bilgisayarda sağ tık → Gönder → Telefon ile gönderilenler.
+    func bekleyen() async throws -> [Oge] {
+        struct Y: Decodable { let ogeler: [Oge] }
+        return try JSONDecoder().decode(Y.self, from: try await veri(istek("/api/bekleyen")).0).ogeler
+    }
+
+    /// Telefon sıraya aldı: bilgisayardaki bekleyenler listesinden düşer.
+    func bekleyenSil(_ yol: String) async throws {
+        _ = try await veri(istek("/api/bekleyen", [("yol", yol)], yontem: "DELETE"))
+    }
+
     static let bakmaSiniri: Int64 = 100 << 20 // bundan büyük belge önizlemeyle açılmaz (bellek), telefona alınır
 
     /// Kaydetmeden bakmak için (PDF, Word…): geçici klasöre kendi adıyla iner, birebir doğrulanır.

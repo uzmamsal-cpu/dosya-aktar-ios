@@ -6,6 +6,7 @@ hesabını ve doğru PIN'i kabul eder. Telefon tarafı: ios/ (Dosya Aktar uygula
 
   pythonw aktar.py         sunucuyu başlatır (Windows açılışında kendiliğinden); çökerse kendisi yeniden açar
   pythonw aktar.py --pin   PIN belirleme penceresi
+  pythonw aktar.py --telefona DOSYA…   Gezgin'de sağ tık → Gönder → Telefon: telefon açılınca kendiliğinden alır
 """
 import ctypes
 import errno
@@ -286,6 +287,46 @@ def listele(klasor):
             except OSError:
                 continue
     return ogeler
+
+
+_telefona_kilidi = threading.Lock()
+
+
+def _telefona_yolu():
+    return os.path.join(VERI, "telefona.json")
+
+
+def telefona_oku():
+    """Bilgisayardan telefona gönderilmeyi bekleyen yollar (Gönder → Telefon)."""
+    try:
+        d = _inatla(lambda: _json_oku(_telefona_yolu()))
+    except (OSError, ValueError):
+        return []
+    return [y for y in d if isinstance(y, str)] if isinstance(d, list) else []
+
+
+def telefona_yaz(yollar):
+    os.makedirs(VERI, exist_ok=True)
+    yol = _telefona_yolu()
+    gecici = f"{yol}.{os.getpid()}.tmp"
+    with open(gecici, "w", encoding="utf-8") as f:
+        json.dump(yollar, f, ensure_ascii=False)
+    try:
+        _inatla(lambda: os.replace(gecici, yol))
+    except OSError:
+        _sil(gecici)
+        raise
+
+
+def telefona_ekle(yollar):
+    # shortcut: aynı anda iki ayrı "Gönder" süreci birbirinin eklediğini ezebilir; seçili dosyalar tek süreçte gelir
+    with _telefona_kilidi:
+        liste = [y for y in telefona_oku() if os.path.exists(y)]  # bu arada silinenler düşer
+        for y in yollar:
+            g = os.path.realpath(y)
+            if os.path.exists(g) and g not in liste:
+                liste.append(g)
+        telefona_yaz(liste[-500:])
 
 
 def dolas(kok, atlanan=None):
@@ -610,7 +651,8 @@ class Isleyici(BaseHTTPRequestHandler):
             yol = {("GET", "/api/liste"): self._liste, ("GET", "/api/indir"): self._indir,
                    ("GET", "/api/agac"): self._agac, ("GET", "/api/onizleme"): self._onizleme,
                    ("PUT", "/api/yukle"): self._yukle, ("DELETE", "/api/yukle"): self._parca_sil,
-                   ("GET", "/api/yukle/durum"): self._yukle_durum}.get((self.command, u.path))
+                   ("GET", "/api/yukle/durum"): self._yukle_durum, ("GET", "/api/bekleyen"): self._bekleyen,
+                   ("DELETE", "/api/bekleyen"): self._bekleyen_sil}.get((self.command, u.path))
             if not yol:
                 raise Hata(404, "Yok")
             yol(q)
@@ -694,6 +736,27 @@ class Isleyici(BaseHTTPRequestHandler):
         ust = os.path.dirname(klasor)
         self._json({"yol": klasor, "ust": "" if ust == klasor else ust,
                     "ad": os.path.basename(klasor) or klasor, "ogeler": ogeler})
+
+    def _bekleyen(self, q):
+        """Bilgisayardan telefona gönderilenler: telefon açılınca bunları kendiliğinden alır."""
+        ogeler = []
+        for y in telefona_oku():
+            try:
+                g = yol_dogrula(y)
+                st = os.stat(g)
+            except (Hata, OSError):
+                continue
+            dizin = stat.S_ISDIR(st.st_mode)
+            ogeler.append({"ad": os.path.basename(g), "yol": g, "klasor": dizin,
+                           "boyut": 0 if dizin else st.st_size, "tarih": int(st.st_mtime)})
+        self._json({"ogeler": ogeler})
+
+    def _bekleyen_sil(self, q):
+        """Telefon sıraya aldı: listeden düşer."""
+        y = os.path.normcase(q.get("yol", ""))
+        with _telefona_kilidi:
+            telefona_yaz([v for v in telefona_oku() if os.path.normcase(v) != y])
+        self._json({})
 
     def _onizleme(self, q):
         yol = yol_dogrula(q.get("yol", ""))
@@ -1065,6 +1128,8 @@ def pin_penceresi():
 def main():
     if "--pin" in sys.argv:
         return pin_penceresi()
+    if "--telefona" in sys.argv:
+        return telefona_ekle(sys.argv[sys.argv.index("--telefona") + 1:])
     kapi = int(sys.argv[sys.argv.index("--kapi") + 1]) if "--kapi" in sys.argv else KAPI
     if "--cocuk" not in sys.argv:
         return bekci([sys.executable, os.path.abspath(__file__), "--cocuk", "--kapi", str(kapi)], kapi)

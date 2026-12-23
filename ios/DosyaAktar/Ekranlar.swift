@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 struct AnaEkran: View {
     @State private var girisli = Sunucu.shared.oturum != nil
+    @Environment(\.scenePhase) private var evre
     @State private var denemeDurumu = ""
     @ObservedObject private var aktarim = Aktarim.shared
 
@@ -17,6 +18,10 @@ struct AnaEkran: View {
         .overlay(alignment: .top) {
             if !denemeDurumu.isEmpty { Text(denemeDurumu).accessibilityIdentifier("izinDurumu") }
         }
+        .onChange(of: evre) { e in // bilgisayarda "Gönder → Telefon" denenler açılınca iner
+            if e == .active, girisli { Task { await Aktarim.shared.bilgisayardanGelenleriAl() } }
+        }
+        .onChange(of: girisli) { g in if g { Task { await Aktarim.shared.bilgisayardanGelenleriAl() } } }
         .onChange(of: aktarim.pinGerekli) { gerekli in
             guard gerekli else { return }
             Sunucu.shared.cikis()
@@ -320,6 +325,7 @@ struct AktarimListesi: View {
     @ObservedObject private var a = Aktarim.shared
     @Environment(\.dismiss) private var kapat
     @State private var durdurSor = false
+    @State private var acilan: URL? // telefona alınan dosya: bakılır, paylaşılır (WhatsApp, Mail…)
 
     var body: some View {
         NavigationStack {
@@ -334,9 +340,16 @@ struct AktarimListesi: View {
                     }
                     Spacer()
                     if !s.bitti { ProgressView(value: s.oran).frame(width: 70) }
+                    if let u = Aktarim.telefondakiYer(s) {
+                        Image(systemName: "square.and.arrow.up").foregroundStyle(.blue).accessibilityLabel("Aç")
+                            .onTapGesture { acilan = u }
+                    }
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { if let u = Aktarim.telefondakiYer(s) { acilan = u } }
             }
             .listStyle(.plain)
+            .sheet(item: Binding(get: { acilan.map(Acilan.init) }, set: { acilan = $0?.url })) { TelefondakiDosya(url: $0.url) }
             .navigationTitle("Aktarımlar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -558,6 +571,31 @@ struct BelgeEkrani: View {
             .task {
                 do { dosya = try await Sunucu.shared.bakmaIcin(oge) } catch { hata = error.localizedDescription }
             }
+        }
+    }
+}
+
+struct Acilan: Identifiable { let url: URL; var id: String { url.path } }
+
+/// Telefona alınmış dosya: bakılır, "Paylaş" ile WhatsApp'a, Mail'e… gönderilir.
+struct TelefondakiDosya: View {
+    let url: URL
+    @Environment(\.dismiss) private var kapat
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Bakici(url: url).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ShareLink(item: url) {
+                    Label("Paylaş", systemImage: "square.and.arrow.up").font(.headline).frame(maxWidth: .infinity).padding(8)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.horizontal)
+            }
+            .padding(.bottom)
+            .navigationTitle(url.lastPathComponent)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Kapat") { kapat() } } }
         }
     }
 }

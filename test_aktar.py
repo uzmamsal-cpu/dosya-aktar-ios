@@ -370,6 +370,24 @@ class Aktarma(Temel):
                 self.assertEqual(durum(5 << 30)[0], 200)
         self.assertIn(aktar.surucu_turu(self.kok).upper(), ("NTFS", "REFS", "FAT32", "EXFAT"))
 
+    def test_bilgisayardan_telefona_gonder(self):
+        c = self.giris()
+        dosya, klasor = os.path.join(self.kok, "ş.txt"), os.path.join(self.kok, "alt klasör")
+        ortam = {**os.environ, "AKTAR_VERI": aktar.VERI}  # sağ tık → Gönder → Telefon ayrı süreçtir
+        subprocess.run([sys.executable, aktar.__file__, "--telefona", dosya, klasor, dosya,
+                        os.path.join(self.kok, "yok.txt")], env=ortam, check=True, timeout=30)
+        self.assertEqual(self.istek("GET", "/api/bekleyen")[0], 401)  # PIN'siz görünmez
+        kod, _, v = self.istek("GET", "/api/bekleyen", cerez=c)
+        self.assertEqual(kod, 200)
+        v = json.loads(v)
+        self.assertEqual([(o["ad"], o["klasor"]) for o in v["ogeler"]], [("ş.txt", False), ("alt klasör", True)])
+        self.assertEqual(v["ogeler"][0]["boyut"], len("merhaba"))
+        kod, _, _ = self.istek("DELETE", "/api/bekleyen?yol=" + quote(v["ogeler"][0]["yol"]), cerez=c)
+        self.assertEqual(kod, 200)
+        self.assertEqual([o["ad"] for o in json.loads(self.istek("GET", "/api/bekleyen", cerez=c)[2])["ogeler"]], ["alt klasör"])
+        aktar.telefona_ekle([dosya])  # bilgisayarda silinen düşer, yenisi eklenir
+        self.assertEqual(len(aktar.telefona_oku()), 2)
+
     def test_parca_uzantili_ad_korunur(self):
         c = self.giris()
         k1, v1 = self.yukle(c, "foto" + aktar.PARCA, b"bir")

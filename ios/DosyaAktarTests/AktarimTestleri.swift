@@ -702,4 +702,37 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertEqual(s.map(\.ad), ["K", "b.jpg", "c.jpg", "a.jpg"]) // klasör yine üstte
     }
 
+
+    /// Dosyalar'a alınan dosya Aktarımlar'dan açılır; Fotoğraflar'a giden ya da silinen için düğme çıkmaz.
+    func testTelefondakiYer() throws {
+        let belgeler = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let klasor = "yer-\(UUID().uuidString.prefix(6))"
+        try FileManager.default.createDirectory(at: belgeler.appendingPathComponent(klasor), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: belgeler.appendingPathComponent(klasor)) }
+        let u = belgeler.appendingPathComponent(klasor).appendingPathComponent("teklif (1).pdf")
+        try Data("x".utf8).write(to: u)
+        var s = Satir(gorev: Gorev(tur: .al, ad: "teklif.pdf", kaynak: "C:/teklif.pdf", klasor: klasor), ad: "teklif (1).pdf")
+        s.bitti = true
+        s.yazi = "Birebir doğrulandı ✓ · Dosyalar'da"
+        XCTAssertEqual(Aktarim.telefondakiYer(s)?.standardizedFileURL, u.standardizedFileURL)
+        s.yazi = "Birebir doğrulandı ✓ · Fotoğraflar'da"
+        XCTAssertNil(Aktarim.telefondakiYer(s))
+        s.yazi = "Birebir doğrulandı ✓ · Dosyalar'da"
+        try FileManager.default.removeItem(at: u)
+        XCTAssertNil(Aktarim.telefondakiYer(s))
+    }
+
+    /// Bilgisayarda "Gönder → Telefon" denen dosya uygulama açılınca kendiliğinden iner, listeden düşer.
+    func testBilgisayardanGelenIner() async throws {
+        // deneme sunucusu açılırken "gelen.txt"yi Gönder → Telefon listesine koydu
+        let once = try await Sunucu.shared.bekleyen()
+        XCTAssertEqual(once.map(\.ad), ["gelen.txt"])
+        let a = Aktarim(ayar: .default)
+        await a.bilgisayardanGelenleriAl()
+        let s = try await bitmesini(a, 1)
+        XCTAssertEqual(s.filter(\.hatali).map(\.yazi), [])
+        let bekleyen = try await Sunucu.shared.bekleyen()
+        XCTAssertEqual(bekleyen.map(\.ad), [], "alınan bilgisayarın listesinden düşmedi")
+    }
+
 }

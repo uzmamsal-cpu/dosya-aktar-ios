@@ -59,6 +59,9 @@ def pdf():  # tek sayfalık deneme belgesi (önizlemeyle açılması denenir)
 
 with open(os.path.join(KLASOR, "belge.pdf"), "wb") as f:
     f.write(pdf())
+with open(os.path.join(KLASOR, "gelen.txt"), "w", encoding="utf-8") as f:
+    f.write("bilgisayardan telefona")
+aktar.telefona_ekle([os.path.join(KLASOR, "gelen.txt")])  # sağ tık → Gönder → Telefon denemesi
 with open(os.path.join(KLASOR, "not.txt"), "w", encoding="utf-8") as f:
     f.write("Dosya Aktar deneme notu\nŞantiye ölçüleri: 4,20 x 3,15 m\n")
 

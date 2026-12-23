@@ -237,6 +237,37 @@ final class Aktarim: NSObject, ObservableObject {
     }
 
     /// Bilgisayardan al; olmazsa (klasör çok büyük, bağlantı yok) hangi ekranda olunursa olunsun söylenir.
+    private var gelenlerSoruluyor = false
+
+    /// Bilgisayarda "Gönder → Telefon" denenler: uygulama açılınca kendiliğinden iner (fotoğraf/video Fotoğraflar'a).
+    func bilgisayardanGelenleriAl() async {
+        guard await MainActor.run(body: { () -> Bool in
+            guard !gelenlerSoruluyor else { return false }
+            gelenlerSoruluyor = true
+            return true
+        }) else { return }
+        defer { Task { @MainActor in gelenlerSoruluyor = false } }
+        guard let gelen = try? await Sunucu.shared.bekleyen(), !gelen.isEmpty else { return }
+        do {
+            try await al(gelen, fotograflara: true)
+            for o in gelen { try? await Sunucu.shared.bekleyenSil(o.yol) } // sıraya alındı: bir daha inmesin
+        } catch {
+            await MainActor.run {
+                if case SunucuHatasi.pinGerekli = error { pinGerekli = true } else { uyari = error.localizedDescription }
+            }
+        }
+    }
+
+    /// Telefona alınıp Dosyalar'a konan dosya (Aktarımlar'da dokununca açılır / paylaşılır). Fotoğraflar'dakiler için nil.
+    static func telefondakiYer(_ s: Satir) -> URL? {
+        guard s.tur == .al, s.bitti, !s.hatali, s.yazi.contains("Dosyalar'da") else { return nil }
+        let belgeler = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let klasor = s.gorev.klasor.split(separator: "/").filter { $0 != ".." && $0 != "." }
+            .reduce(belgeler) { $0.appendingPathComponent(String($1), isDirectory: true) }
+        let u = klasor.appendingPathComponent(s.ad)
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+    }
+
     func alVeUyar(_ ogeler: [Oge], fotograflara: Bool) async {
         do { try await al(ogeler, fotograflara: fotograflara) } catch {
             await MainActor.run {
