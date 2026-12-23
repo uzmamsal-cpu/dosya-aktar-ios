@@ -444,8 +444,11 @@ final class Aktarim: NSObject, ObservableObject {
         var varliklar: [PHAsset] = []
         PHAsset.fetchAssets(withLocalIdentifiers: kimlikler, options: nil).enumerateObjects { a, _, _ in varliklar.append(a) }
         var liste: [Gorev] = []
+        var kaynaksiz = 0
         for a in varliklar {
-            for (k, ad) in Fotograf.kaynaklar(a) {
+            let kaynaklar = Fotograf.kaynaklar(a)
+            if kaynaklar.isEmpty { kaynaksiz += 1 } // sessizce düşmesin: kullanıcıya söylenir
+            for (k, ad) in kaynaklar {
                 var g = Gorev(tur: .gonder, ad: ad, kaynak: "", klasor: pcKlasor, tarih: a.creationDate?.timeIntervalSince1970)
                 g.varlik = a.localIdentifier
                 g.kaynakTuru = k.type.rawValue
@@ -459,8 +462,13 @@ final class Aktarim: NSObject, ObservableObject {
             hazirlanacak.append(contentsOf: hepsi)
             hazirla()
         }
-        return varliklar.count < kimlikler.count
-            ? "Bazı fotoğraflara izin yok. Ayarlar › Dosya Aktar › Fotoğraflar › Tüm Fotoğraflar" : nil
+        return Self.fotoUyarisi(izinsiz: kimlikler.count - varliklar.count, kaynaksiz: kaynaksiz)
+    }
+
+    static func fotoUyarisi(izinsiz: Int, kaynaksiz: Int) -> String? {
+        let satirlar = [izinsiz > 0 ? "Bazı fotoğraflara izin yok. Ayarlar › Dosya Aktar › Fotoğraflar › Tüm Fotoğraflar" : nil,
+                        kaynaksiz > 0 ? "\(kaynaksiz) fotoğraf alınamadı" : nil].compactMap { $0 }
+        return satirlar.isEmpty ? nil : satirlar.joined(separator: "\n")
     }
 
     /// Sıradaki fotoğrafı Fotoğraflar'dan dışarı alır; bitince hemen gönderilir, sonra sıradaki.

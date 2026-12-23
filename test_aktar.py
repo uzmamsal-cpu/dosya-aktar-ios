@@ -290,6 +290,26 @@ class Aktarma(Temel):
             aktar._suren.discard(yarim)
         self.assertEqual(os.path.getsize(yarim), 1000)
 
+    def test_veri_klasoru_listede_ve_agacta_yok(self):
+        c, veri = self.giris(), os.path.join(self.kok, "veri")
+        os.makedirs(veri)
+        open(os.path.join(veri, "ayar.json"), "w").close()
+        with mock.patch.object(aktar, "VERI", veri):
+            agac = json.loads(self.istek("GET", "/api/agac?yol=" + quote(self.kok), cerez=c)[2])
+            liste = json.loads(self.istek("GET", "/api/liste?yol=" + quote(self.kok), cerez=c)[2])
+        self.assertNotIn("ayar.json", " ".join(d["goreli"] for d in agac["dosyalar"]))
+        self.assertEqual(agac["atlanan"], 0)
+        self.assertNotIn("veri", [o["ad"] for o in liste["ogeler"]])
+
+    def test_ev_klasorundeki_ayar_dosyalarina_konamaz(self):
+        c = self.giris()
+        os.makedirs(os.path.join(self.kok, ".ssh"))
+        with mock.patch.object(aktar, "ev_klasoru", return_value=os.path.realpath(self.kok)):
+            self.assertEqual(self.yukle(c, ".bashrc", b"kotu")[0], 403)
+            self.assertEqual(self.yukle(c, "authorized_keys", b"kotu", klasor=os.path.join(self.kok, ".ssh"))[0], 403)
+            self.assertEqual(self.yukle(c, "iyi.txt", b"iyi", klasor=os.path.join(self.kok, "alt klasör"))[0], 200)
+            self.assertEqual(self.yukle(c, "normal.txt", b"iyi")[0], 200)
+
     def test_parca_uzantili_ad_korunur(self):
         c = self.giris()
         k1, v1 = self.yukle(c, "foto" + aktar.PARCA, b"bir")

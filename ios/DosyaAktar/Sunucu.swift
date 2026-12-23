@@ -66,6 +66,7 @@ final class Sunucu {
     }
 
     func istek(_ yol: String, _ sorgu: [(String, String)] = [], yontem: String = "GET") -> URLRequest {
+        if oturum == nil { oturum = Anahtarlik.oku() } // ilk kilit açılmadan başladıysa Anahtarlık o an okunamamıştı
         let s = sorgu.map { "\($0.0)=\(Self.kodla($0.1))" }.joined(separator: "&")
         var r = URLRequest(url: URL(string: Sabit.sunucu + yol + (s.isEmpty ? "" : "?" + s))!)
         r.httpMethod = yontem

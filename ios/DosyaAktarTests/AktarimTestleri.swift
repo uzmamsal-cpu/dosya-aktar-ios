@@ -213,6 +213,21 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertFalse(Aktarim.eskiOturum("oturum=eski", simdiki: nil)) // oturum yok: PIN sorulur
     }
 
+    /// Fotoğraf uyarısı: izinsiz ve kaynağı çıkmayan ayrı ayrı söylenir.
+    func testFotoUyarisi() {
+        XCTAssertNil(Aktarim.fotoUyarisi(izinsiz: 0, kaynaksiz: 0))
+        XCTAssertEqual(Aktarim.fotoUyarisi(izinsiz: 0, kaynaksiz: 1), "1 fotoğraf alınamadı")
+        XCTAssertEqual(Aktarim.fotoUyarisi(izinsiz: 2, kaynaksiz: 3)?.components(separatedBy: "\n").count, 2)
+    }
+
+    /// Uygulama açılırken Anahtarlık okunamadıysa (ilk kilit açılmadı) oturum sonradan okunur.
+    func testOturumSonradanOkunur() async throws {
+        Sunucu.shared.cikis()
+        Anahtarlik.yaz("sonradan123")
+        XCTAssertEqual(Sunucu.shared.istek("/api/liste").value(forHTTPHeaderField: "Cookie"), "oturum=sonradan123")
+        try await Sunucu.shared.giris(pin: "2468")
+    }
+
     /// Klasör alınamazsa (yok, çok büyük) uyarı ekrandan bağımsız kalır.
     func testAlinamayanKlasorUyarir() async throws {
         let a = Aktarim(ayar: .default)

@@ -22,7 +22,9 @@ jobs:
           python-version: "3.12"
       - name: En yeni Xcode
         run: |
-          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); [ -n "$X" ] && sudo xcode-select -s "$X"; xcodebuild -version
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; else echo "::warning::Xcode 26 yok, varsayılan Xcode kullanılıyor"; fi
+          xcodebuild -version
       - name: Xcode projesi
         run: brew install xcodegen && cd ios && xcodegen generate
       - name: Sanal iPhone için sahte bilgisayar adı

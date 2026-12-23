@@ -215,13 +215,30 @@ def _gonderilebilir(ad):
         return False
 
 
+def _veri_yolu():
+    return os.path.normcase(os.path.realpath(VERI))
+
+
+def ev_klasoru():
+    return os.path.realpath(os.path.expanduser("~"))
+
+
+def nokta_yasak(klasor, ad):
+    """Ev klasöründeki ayar dosyaları/klasörleri (.bashrc, .ssh, .claude …): oraya konan dosya program çalıştırabilir."""
+    ev, k = os.path.normcase(ev_klasoru()), os.path.normcase(klasor)
+    if k == ev:
+        return ad.startswith(".")
+    return k.startswith(ev + os.sep) and k[len(ev) + 1:].split(os.sep)[0].startswith(".")
+
+
 def listele(klasor):
-    ogeler = []
+    ogeler, veri = [], _veri_yolu()
     with os.scandir(klasor) as it:
         for e in it:
             try:
                 st = e.stat()
-                if gizli(st) or e.name.endswith(PARCA) or not _gonderilebilir(e.name):
+                if gizli(st) or e.name.endswith(PARCA) or not _gonderilebilir(e.name) \
+                        or os.path.normcase(e.path) == veri:  # programın kendi veri klasörü görünmez
                     continue
                 dizin = e.is_dir()
                 ogeler.append({"ad": e.name, "yol": e.path, "klasor": dizin,
@@ -236,7 +253,7 @@ def dolas(kok, atlanan=None):
     Görünür olup alınamayan her şey (izin yok, yol çok uzun, kısayol klasör, bozuk ad) `atlanan[0]`'a sayılır:
     telefon eksik kaldığını söyler. Gizli/sistem öğeler (Belgeler'deki "Müziğim" bağları gibi) sayılmaz."""
     atlanan = atlanan if atlanan is not None else [0]
-    yigin = [kok]
+    yigin, veri = [kok], _veri_yolu()
     while yigin:
         try:
             girdiler = list(os.scandir(yigin.pop()))
@@ -245,8 +262,8 @@ def dolas(kok, atlanan=None):
             continue
         for e in girdiler:
             try:
-                if gizli(e.stat(follow_symlinks=False)):
-                    continue
+                if gizli(e.stat(follow_symlinks=False)) or os.path.normcase(e.path) == veri:
+                    continue  # gizli/sistem öğeler ve programın kendi veri klasörü sayılmadan geçilir
                 if e.is_symlink() or e.is_junction() or not _gonderilebilir(e.path):
                     atlanan[0] += 1
                     continue
@@ -767,6 +784,8 @@ class Isleyici(BaseHTTPRequestHandler):
             except OSError as e:
                 raise dosya_hatasi(e)
         ad = ad_sigdir(klasor, ad_temizle(q.get("ad")))
+        if nokta_yasak(klasor, ad):
+            raise Hata(403, "Bu klasöre telefondan dosya konamaz")
         beklenen = (self.headers.get("X-SHA256") or "").lower()
         if not re.fullmatch(r"[0-9a-f]{64}", beklenen):
             raise Hata(400, "Özet eksik ya da geçersiz")
