@@ -39,12 +39,14 @@ final class OnizlemeTesti: XCTestCase {
         // PDF kaydetmeden açılır
         app.buttons["Kapat"].tap()
         let belge = app.staticTexts["belge.pdf"]
-        XCTAssertTrue(belge.waitForExistence(timeout: 5), "belge.pdf listede yok")
-        for _ in 0..<5 where !belge.isHittable { app.swipeDown() }
+        _ = belge.waitForExistence(timeout: 3)
+        for _ in 0..<8 where !belge.exists || !belge.isHittable { app.swipeDown(); sleep(1) } // liste resim.png'ye kaydırılmıştı
+        ekran(app, "7-liste")
+        XCTAssertTrue(belge.exists, "belge.pdf listede yok")
         belge.tap()
         XCTAssertTrue(app.descendants(matching: .any)["belgeAcik"].waitForExistence(timeout: 20), "PDF açılmadı")
         sleep(3)
-        ekran(app, "7-pdf")
+        ekran(app, "8-pdf")
     }
 
     func ekran(_ app: XCUIApplication, _ ad: String) {
