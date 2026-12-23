@@ -38,14 +38,25 @@ enum Ozet {
 
 enum Fotograf {
     static let sonGonderimAnahtari = "yeniCekilenlerTarihi"
+    static let adayAnahtari = "yeniCekilenlerAday" // gönderim hatasız bitince sonGonderim olur
+    static let pcdenGelenAnahtari = "pcdenGelenFotolar"
+
+    /// Bilgisayardan alınıp Fotoğraflar'a konanlar: "Yeni çekilenler" onları geri göndermesin.
+    static func pcdenGeldi(_ kimlik: String) {
+        let l = UserDefaults.standard.stringArray(forKey: pcdenGelenAnahtari) ?? []
+        UserDefaults.standard.set(Array((l + [kimlik]).suffix(5000)), forKey: pcdenGelenAnahtari)
+    }
 
     /// "Yeni çekilenler": verilen tarihten sonra çekilen fotoğraf/videolar (eskiden yeniye) ve en yenisinin tarihi.
     static func yeniCekilenler(sonra: Date) -> ([String], Date) {
         let s = PHFetchOptions()
-        s.predicate = NSPredicate(format: "creationDate > %@", sonra as NSDate)
+        // ileri tarihli (saati yanlış makineden gelen) fotoğraf tarihi geleceğe taşıyıp sonrakileri gizlemesin
+        s.predicate = NSPredicate(format: "creationDate > %@ AND creationDate <= %@", sonra as NSDate, Date() as NSDate)
         s.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         var kimlikler: [String] = [], enYeni = sonra
+        let pcden = Set(UserDefaults.standard.stringArray(forKey: pcdenGelenAnahtari) ?? [])
         PHAsset.fetchAssets(with: s).enumerateObjects { a, _, _ in
+            guard !pcden.contains(a.localIdentifier) else { return }
             kimlikler.append(a.localIdentifier)
             if let d = a.creationDate, d > enYeni { enYeni = d }
         }

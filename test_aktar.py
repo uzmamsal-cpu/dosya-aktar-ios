@@ -766,6 +766,7 @@ class Liste(Temel):
         self.assertEqual(ad("teklif 2026"), ["Teklif ÖLÇÜ 2026.pdf"])  # bütün kelimeler
         self.assertEqual(ad("yok"), [])
         self.assertTrue(aktar.ara([self.kok], "olcu", sure=-1)[1])
+        self.assertEqual([len(x) if isinstance(x, list) else x for x in aktar.ara([self.kok], "olcu", en_cok=1)], [1, True])  # fazlası var
         c = self.giris()
         self.assertEqual(self.istek("GET", "/api/ara?q=olcu")[0], 401)
         self.assertEqual(self.istek("GET", "/api/ara?q=o", cerez=c)[0], 400)
@@ -800,6 +801,7 @@ class Liste(Temel):
         yaz("Programlarım/p/rapor.pdf")
         g = yaz("gizli.pdf")
         subprocess.run(["attrib", "+h", g], check=True)
+        yaz("package.json")  # kökte proje işareti: kök yine taranır (İndirilenler'e düşen dosya hepsini gizlemesin)
         # yeni yazılan dosyaların oluşma tarihi bugün: süzgeç değişme tarihiyle denenir
         with mock.patch.object(aktar, "_son_zaman", lambda st: st.st_mtime):
             ogeler, kesik = aktar.son_dosyalar([self.kok])

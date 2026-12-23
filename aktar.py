@@ -215,7 +215,9 @@ def varsayilan_klasor():
 def ev_yerleri():
     ev = os.path.expanduser("~")
     adlar = [("Masaüstü", "Desktop"), ("Belgeler", "Documents"), ("İndirilenler", "Downloads"), ("Resimler", "Pictures")]
-    return [{"ad": ad, "yol": os.path.join(ev, k), "klasor": True} for ad, k in adlar if os.path.isdir(os.path.join(ev, k))]
+    # gerçek yol: bağlantı noktasıyla başka yere giden Masaüstü'nde de veri klasörü denetimi doğru çalışsın
+    return [{"ad": ad, "yol": os.path.realpath(os.path.join(ev, k)), "klasor": True}
+            for ad, k in adlar if os.path.isdir(os.path.join(ev, k))]
 
 
 def yerler():
@@ -308,7 +310,7 @@ def _proje_mi(girdiler):
 
 def son_kokleri():
     ev = os.path.expanduser("~")
-    return [os.path.join(ev, k) for k in ("Desktop", "Documents", "Downloads") if os.path.isdir(os.path.join(ev, k))]
+    return [os.path.realpath(os.path.join(ev, k)) for k in ("Desktop", "Documents", "Downloads") if os.path.isdir(os.path.join(ev, k))]
 
 
 def _tara(kokler, sure, bulunca, atla=(), proje_atla=False):
@@ -316,15 +318,16 @@ def _tara(kokler, sure, bulunca, atla=(), proje_atla=False):
     programın veri klasörü atlanır. proje_atla: git klasörü olan yer (kod projesi) hiç gezilmez.
     `sure` saniyede durur (çok büyük disk PC'yi yormasın); yarıda kaldıysa True döner."""
     bitis, veri = time.monotonic() + sure, _veri_yolu()
-    yigin = list(reversed(kokler))
+    yigin, koksel = list(reversed(kokler)), set(kokler)
     while yigin:
         if time.monotonic() > bitis:
             return True
+        y = yigin.pop()
         try:
-            girdiler = list(os.scandir(yigin.pop()))
+            girdiler = list(os.scandir(y))
         except OSError:
             continue
-        if proje_atla and _proje_mi(girdiler):
+        if proje_atla and y not in koksel and _proje_mi(girdiler):  # İndirilenler'e düşen package.json hepsini gizlemesin
             continue
         for e in girdiler:
             try:
@@ -381,7 +384,7 @@ def ara(kokler, sorgu, en_cok=100, sure=3.0):
             bulunan.append(_oge(e, st, dizin))
     kesik = _tara(kokler, sure, bulunca, {"node_modules", "__pycache__"})
     bulunan.sort(key=lambda o: -o["tarih"])
-    return bulunan[:en_cok], kesik
+    return bulunan[:en_cok], kesik or len(bulunan) > en_cok  # hepsi gösterilmediyse telefon söyler
 
 
 _telefona_kilidi = threading.Lock()
@@ -1281,10 +1284,13 @@ def main():
     if "--pin" in sys.argv:
         return pin_penceresi()
     if "--telefona" in sys.argv:
-        reddedilen = telefona_ekle(sys.argv[sys.argv.index("--telefona") + 1:])
-        if reddedilen and os.name == "nt":  # pythonw: konsol yok, kısa pencereyle söylenir
-            ctypes.windll.user32.MessageBoxW(0, f"{reddedilen} öğe telefona gönderilemez (ağ sürücüsü ya da program klasörü).",
-                                             "Dosya Aktar", 0x30)
+        try:
+            reddedilen = telefona_ekle(sys.argv[sys.argv.index("--telefona") + 1:])
+            mesaj = f"{reddedilen} öğe telefona gönderilemez (ağ sürücüsü ya da program klasörü)." if reddedilen else ""
+        except OSError:
+            mesaj = "Şu an eklenemedi, birazdan yeniden deneyin."
+        if mesaj and os.name == "nt":  # pythonw: konsol yok, öne gelen kısa pencereyle söylenir
+            ctypes.windll.user32.MessageBoxW(0, mesaj, "Dosya Aktar", 0x30 | 0x10000 | 0x40000)
         return 0
     kapi = int(sys.argv[sys.argv.index("--kapi") + 1]) if "--kapi" in sys.argv else KAPI
     if "--cocuk" not in sys.argv:

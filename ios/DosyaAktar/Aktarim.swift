@@ -491,6 +491,10 @@ final class Aktarim: NSObject, ObservableObject {
         let (t, h) = (bitenTamam, bitenHatali)
         bitenTamam = 0
         bitenHatali = 0
+        if let aday = UserDefaults.standard.object(forKey: Fotograf.adayAnahtari) as? Date { // "Yeni çekilenler" partisi
+            if h == 0 && t > 0 { UserDefaults.standard.set(aday, forKey: Fotograf.sonGonderimAnahtari) }
+            UserDefaults.standard.removeObject(forKey: Fotograf.adayAnahtari)
+        }
         guard t + h > 0, UIApplication.shared.applicationState != .active else { return }
         let i = UNMutableNotificationContent()
         i.title = h == 0 ? "Aktarım bitti" : "Aktarım bitti, \(h) dosya olmadı"
@@ -561,7 +565,8 @@ final class Aktarim: NSObject, ObservableObject {
     }
 
     /// Fotoğraflar'dan seçilenler: her biri aslı gibi dışarı alınır (sırayla, telefon ısınmasın), sonra gider.
-    func fotograflardan(_ kimlikler: [String], pcKlasor: String) async -> String? {
+    /// yeniTarih: "Yeni çekilenler" partisi; hepsi hatasız gidince son gönderim tarihi olur (hepsiBitti).
+    func fotograflardan(_ kimlikler: [String], pcKlasor: String, yeniTarih: Date? = nil) async -> String? {
         let k = await MainActor.run { kusak }
         var varliklar: [PHAsset] = []
         PHAsset.fetchAssets(withLocalIdentifiers: kimlikler, options: nil).enumerateObjects { a, _, _ in varliklar.append(a) }
@@ -582,6 +587,8 @@ final class Aktarim: NSObject, ObservableObject {
             guard kusak == k else { return } // listelenirken Durdur'a basıldı
             satirlariEkle(hepsi, yazi: "Hazırlanacak")
             hazirlanacak.append(contentsOf: hepsi)
+            // hazirla() yerelIs'i doldurmadan hepsiBitti çalışamaz: aday bu partiyle birlikte konur
+            if let yeniTarih, !hepsi.isEmpty { UserDefaults.standard.set(yeniTarih, forKey: Fotograf.adayAnahtari) }
             hazirla()
         }
         return Self.fotoUyarisi(izinsiz: kimlikler.count - varliklar.count, kaynaksiz: kaynaksiz)
@@ -859,7 +866,9 @@ final class Aktarim: NSObject, ObservableObject {
         let video = videoUzanti.contains(uzanti)
         if g.fotograflara && (video || fotoUzanti.contains(uzanti)) {
             do {
-                try await Fotograf.kaydet(dosya, ad: g.ad, video: video, tasi: true) // kopya değil taşıma: daha az yazma, ısınma
+                if let kimlik = try await Fotograf.kaydet(dosya, ad: g.ad, video: video, tasi: true) { // kopya değil taşıma: daha az yazma, ısınma
+                    Fotograf.pcdenGeldi(kimlik)
+                }
                 return (g.ad, "Fotoğraflar'da")
             } catch {
                 yer = "Fotoğraflar almadı, Dosyalar'da" // izin yok ya da biçim kabul edilmedi

@@ -176,7 +176,7 @@ struct KlasorEkrani: View {
             }
             ForEach(gorunen) { satir($0) }
             if bulunan?.isEmpty == true { Text("Bulunamadı").foregroundStyle(.secondary) }
-            if bulunan != nil && aramaKesik { Text("Çok fazla klasör var, bir alt klasöre girip arayın").font(.caption).foregroundStyle(.secondary) }
+            if bulunan != nil && aramaKesik { Text("Hepsi gösterilmedi: daha uzun yazın ya da bir alt klasörde arayın").font(.caption).foregroundStyle(.secondary) }
             if bulunan == nil, liste?.ogeler.isEmpty == true { Text(son ? "Son 7 günde kaydedilen dosya yok" : "Klasör boş").foregroundStyle(.secondary) }
         }
         .listStyle(.plain)
@@ -211,14 +211,14 @@ struct KlasorEkrani: View {
             Button("Dosyalar'dan") { dosyaSec = true }
         }
         .alert("\(yeniler?.0.count ?? 0) yeni fotoğraf/video gönderilsin mi?",
-               isPresented: Binding(get: { yeniler != nil }, set: { if !$0 { yeniler = nil } })) {
+               isPresented: Binding(get: { yeniler != nil }, set: { if !$0 { yeniler = nil } }), presenting: yeniler) { y in
             Button("Gönder") {
-                guard case let (kimlikler, enYeni)? = yeniler, let hedef else { return }
-                UserDefaults.standard.set(enYeni, forKey: Fotograf.sonGonderimAnahtari)
-                Task { uyari = await Aktarim.shared.fotograflardan(kimlikler, pcKlasor: hedef) }
+                guard let hedef else { return }
+                // tarih ancak hepsi hatasız gidince ilerler (Aktarim.hepsiBitti); yarım kalırsa bir dahakinde yine sorulur
+                Task { uyari = await Aktarim.shared.fotograflardan(y.0, pcKlasor: hedef, yeniTarih: y.1) }
             }
             Button("Vazgeç", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text(Fotograf.sonGonderim.formatted(date: .abbreviated, time: .shortened) + " sonrası çekilenler")
         }
         .sheet(isPresented: $fotoSec) {
@@ -340,6 +340,8 @@ struct KlasorEkrani: View {
             guard !Task.isCancelled else { return }
             bulunan = l.ogeler
             aramaKesik = l.kesik ?? false
+            hata = nil
+            secili.formIntersection((l.ogeler + (liste?.ogeler ?? [])).map(\.yol)) // görünmeyen seçili kalmasın
         } catch {
             if !Task.isCancelled { hataGoster(error) }
         }
@@ -364,8 +366,8 @@ struct KlasorEkrani: View {
 
     func yeniCekilenler() async {
         let izin = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        guard izin == .authorized || izin == .limited else {
-            uyari = "Fotoğraflar izni kapalı. Ayarlar › Dosya Aktar › Fotoğraflar › Tüm Fotoğraflar"
+        guard izin == .authorized else { // sınırlı izinde yeni çekilenler görünmez
+            uyari = "Bunun için Tüm Fotoğraflar izni gerekir. Ayarlar › Dosya Aktar › Fotoğraflar › Tüm Fotoğraflar"
             return
         }
         let y = Fotograf.yeniCekilenler(sonra: Fotograf.sonGonderim)
@@ -804,7 +806,8 @@ struct MetinGorunum: View {
         if kesik { d = d.prefix(siniri) }
         if d.starts(with: [0xFF, 0xFE]) || d.starts(with: [0xFE, 0xFF]) {
             if d.count % 2 == 1 { d = d.dropLast() }
-            return (String(data: d, encoding: .utf16) ?? "", kesik)
+            // kesim iki parçalı harfin (emoji) ortasına geldiyse yarısı atılır
+            return (String(data: d, encoding: .utf16) ?? String(data: d.dropLast(2), encoding: .utf16) ?? "", kesik)
         }
         for kirp in 0...3 where d.count >= kirp { // kesilen son harfin yarım baytları atılır
             if let m = String(data: d.dropLast(kirp), encoding: .utf8) { return (m, kesik) }
