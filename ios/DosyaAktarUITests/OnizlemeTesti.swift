@@ -15,10 +15,8 @@ final class OnizlemeTesti: XCTestCase {
         while !satir.exists && n < 10 { liste.swipeUp(); n += 1 } // liste uzun: yalnız görünen satırlar vardır
         XCTAssertTrue(satir.waitForExistence(timeout: 5), "resim.png listede yok")
         let alt = app.buttons["Telefondan gönder"]
-        if alt.exists && satir.frame.maxY > alt.frame.minY - 8 { // satır alttaki düğmenin altında kalmasın
-            let bas = satir.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            bas.press(forDuration: 0.1, thenDragTo: bas.withOffset(CGVector(dx: 0, dy: -250)))
-        }
+        // satır alttaki düğmenin altında kalmasın (düğmeden sürüklemek listeyi kaydırmaz): liste ortasından kaydır
+        for _ in 0..<6 where alt.exists && satir.frame.maxY > alt.frame.minY - 8 { liste.swipeUp(); sleep(1) }
         sleep(4) // küçük resimler gelsin
         ekran(app, "4-kucuk-resimler")
         satir.tap()
