@@ -742,6 +742,14 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertEqual(MetinGorunum.oku(try yaz("kisa.txt", Data("merhaba".utf8))).1, false)
     }
 
+    func testYeniCekilenler() {
+        XCTAssertEqual(Fotograf.yeniCekilenler(sonra: .distantFuture).0, [])
+        let (hepsi, enYeni) = Fotograf.yeniCekilenler(sonra: .distantPast)
+        XCTAssertLessThanOrEqual(hepsi.count, PHAsset.fetchAssets(with: nil).count)
+        XCTAssertEqual(Set(hepsi).count, hepsi.count)
+        if !hepsi.isEmpty { XCTAssertEqual(Fotograf.yeniCekilenler(sonra: enYeni).0, []) } // en yeniden sonra yok
+    }
+
     func testUstKlasor() {
         XCTAssertEqual(KlasorEkrani.ustKlasor("C:\\Users\\a\\Desktop\\teklif.pdf"), "C:\\Users\\a\\Desktop")
         XCTAssertEqual(KlasorEkrani.ustKlasor("D:\\cizim.dwg"), "D:\\")

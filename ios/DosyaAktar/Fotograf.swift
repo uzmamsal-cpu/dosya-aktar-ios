@@ -37,6 +37,25 @@ enum Ozet {
 }
 
 enum Fotograf {
+    static let sonGonderimAnahtari = "yeniCekilenlerTarihi"
+
+    /// "Yeni çekilenler": verilen tarihten sonra çekilen fotoğraf/videolar (eskiden yeniye) ve en yenisinin tarihi.
+    static func yeniCekilenler(sonra: Date) -> ([String], Date) {
+        let s = PHFetchOptions()
+        s.predicate = NSPredicate(format: "creationDate > %@", sonra as NSDate)
+        s.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        var kimlikler: [String] = [], enYeni = sonra
+        PHAsset.fetchAssets(with: s).enumerateObjects { a, _, _ in
+            kimlikler.append(a.localIdentifier)
+            if let d = a.creationDate, d > enYeni { enYeni = d }
+        }
+        return (kimlikler, enYeni)
+    }
+
+    /// Son "Yeni çekilenler" gönderiminden beri; ilk kez basılınca bugün çekilenler.
+    static var sonGonderim: Date {
+        UserDefaults.standard.object(forKey: sonGonderimAnahtari) as? Date ?? Calendar.current.startOfDay(for: Date())
+    }
     /// Fotoğraflar'daki dosyalar: çekilen fotoğraf/video, Canlı Fotoğraf'ın videosu, RAW+JPEG'in ikincisi;
     /// düzenlendiyse yalnız düzenlenmiş hâli (kullanıcı kararı). Hiçbiri yeniden kodlanmaz.
     static let alinacak: [PHAssetResourceType] = [.photo, .video, .audio, .alternatePhoto, .pairedVideo,

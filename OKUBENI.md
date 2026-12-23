@@ -17,6 +17,8 @@ Tailscale üzerinden çalışır; mobil veride de olur (bilgisayar açıkken).
   PDF, Word, Excel'e dokun → telefona kaydetmeden açılır.
 - **Sırala:** klasörde sağ üstteki üç nokta → Ada göre / En yeni üstte.
 - **Son dosyalar:** ilk ekranın başında. Masaüstü, Belgeler, İndirilenler'de son 7 günde kaydedilen belge, resim, çizim (en çok 100). Programlarım ve kod klasörleri girmez.
+- **Ara:** listeyi aşağı çekince üstte arama kutusu. Klasörde ve alt klasörlerinde adla arar ("olcu" yazınca "Ölçü" de bulunur). Sonuçta dosyaya basılı tut → Klasörünü aç.
+- **Yeni çekilenler:** Telefondan gönder → Yeni çekilenler: son gönderimden beri çekilen fotoğraf/videolar tek seferde gider (ilk sefer bugün çekilenler).
 - **Başa sabitle:** klasörde üç nokta → Başa sabitle (ya da ilk ekranda klasöre basılı tut). Sabitlenenler ilk ekranda görünür.
 - **Telefondan gönder:** klasöre gir → Telefondan gönder (ilk ekranda: Masaüstü › Telefondan).
   Aynı adda dosya varsa üstüne yazmaz, "ad (1)" olur. Düzenlenmiş fotoğrafın yalnız düzenlenmiş hâli gider.

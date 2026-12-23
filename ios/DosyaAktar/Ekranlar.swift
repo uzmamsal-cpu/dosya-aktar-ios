@@ -129,6 +129,7 @@ struct KlasorEkrani: View {
     @State private var fotoSec = false
     @State private var dosyaSec = false
     @State private var uyari: String?
+    @State private var yeniler: ([String], Date)? // "Yeni çekilenler" onayı bekleyen
     @State private var bakilan: Oge?
     @State private var belge: Oge? // PDF, Word… kaydetmeden bakılan
     @State private var siralanmis: [Oge] = [] // bir kez sıralanır: büyük klasörde her dokunuşta yeniden sıralanmasın
@@ -205,8 +206,20 @@ struct KlasorEkrani: View {
         .onChange(of: yeniUstte) { y in if let l = liste { siralanmis = Self.sirala(l.ogeler, kok: !klasorde, yeni: y) } }
         .onChange(of: sabitlerMetni) { _ in if yol.isEmpty, let l = liste { siralanmis = ilkEkran(l.ogeler) } }
         .confirmationDialog("Telefondan gönder", isPresented: $nereden) {
+            Button("Yeni çekilenler") { Task { await yeniCekilenler() } }
             Button("Fotoğraflar'dan") { Task { await fotoIzni() } }
             Button("Dosyalar'dan") { dosyaSec = true }
+        }
+        .alert("\(yeniler?.0.count ?? 0) yeni fotoğraf/video gönderilsin mi?",
+               isPresented: Binding(get: { yeniler != nil }, set: { if !$0 { yeniler = nil } })) {
+            Button("Gönder") {
+                guard case let (kimlikler, enYeni)? = yeniler, let hedef else { return }
+                UserDefaults.standard.set(enYeni, forKey: Fotograf.sonGonderimAnahtari)
+                Task { uyari = await Aktarim.shared.fotograflardan(kimlikler, pcKlasor: hedef) }
+            }
+            Button("Vazgeç", role: .cancel) {}
+        } message: {
+            Text(Fotograf.sonGonderim.formatted(date: .abbreviated, time: .shortened) + " sonrası çekilenler")
         }
         .sheet(isPresented: $fotoSec) {
             FotoSecici { kimlikler in
@@ -347,6 +360,16 @@ struct KlasorEkrani: View {
             if medya { _ = await PHPhotoLibrary.requestAuthorization(for: .addOnly) }
             await Aktarim.shared.alVeUyar(ogeler, fotograflara: true)
         }
+    }
+
+    func yeniCekilenler() async {
+        let izin = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard izin == .authorized || izin == .limited else {
+            uyari = "Fotoğraflar izni kapalı. Ayarlar › Dosya Aktar › Fotoğraflar › Tüm Fotoğraflar"
+            return
+        }
+        let y = Fotograf.yeniCekilenler(sonra: Fotograf.sonGonderim)
+        if y.0.isEmpty { uyari = "Son gönderimden beri yeni fotoğraf yok" } else { yeniler = y }
     }
 
     func fotoIzni() async {
