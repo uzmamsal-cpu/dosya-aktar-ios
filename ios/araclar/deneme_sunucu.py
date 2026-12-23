@@ -67,6 +67,8 @@ for ad in ("teklif.docx", "liste.xlsx"):  # gerçek Word/Excel belgesi (python-d
     shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), ad), os.path.join(KLASOR, ad))
 with open(os.path.join(KLASOR, "not.txt"), "w", encoding="utf-8") as f:
     f.write("Dosya Aktar deneme notu\nŞantiye ölçüleri: 4,20 x 3,15 m\n")
+with open(os.path.join(KLASOR, "cizim.dwg"), "wb") as f:  # önizlemesi olmayan çizim: dokununca Paylaş ekranı
+    f.write(b"AC1032" + bytes(2000))
 
 
 def mac_onizleme(yol, boyut):

@@ -103,6 +103,7 @@ final class Aktarim: NSObject, ObservableObject {
     static let denemeHakki = 12 // bekleme 2, 4 … 60 sn: toplam ~8 dk (bilgisayar kopan bağlantıyı 5 dk'da bırakır)
 
     @Published private(set) var satirlar: [Satir] = [] { didSet { ekraniAyarla() } }
+    @Published private(set) var sonParti: Set<String> = [] // son eklenen iş(ler)
     @Published var pinGerekli = false
     /// Hangi ekranda olursa olsun gösterilecek uyarı (klasör ekranından çıkılsa da kaybolmaz).
     @Published var uyari: String?
@@ -197,6 +198,7 @@ final class Aktarim: NSObject, ObservableObject {
         let yeni = gorevler.filter { dizin[$0.kimlik] == nil }.map { Satir(gorev: $0, ad: $0.ad, yazi: yazi) }
         guard !yeni.isEmpty else { return }
         hareket()
+        sonParti = Set(yeni.map(\.id)) // tek dosya geldiyse alt çubuk adını söyler, dokununca açar
         satirlar.insert(contentsOf: yeni.reversed(), at: 0)
         dizinKur()
         kayitPlanla()

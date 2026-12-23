@@ -188,7 +188,7 @@ struct KlasorEkrani: View {
         .autocorrectionDisabled()
         .task(id: aranan) { await aramaYap() }
         .refreshable { await yukle() }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if hedef != nil || !secili.isEmpty { islemler } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if (hedef != nil && aranan.isEmpty) || !secili.isEmpty { islemler } }
         .toolbar {
             if klasorde {
                 Menu {
@@ -211,7 +211,7 @@ struct KlasorEkrani: View {
             Button("Fotoğraflar'dan") { Task { await fotoIzni() } }
             Button("Dosyalar'dan") { dosyaSec = true }
         }
-        .alert(buyukAlim.map { "\($0.gorevler.count) dosya, \(ByteCountFormatter.string(fromByteCount: $0.bayt, countStyle: .file)) indirilsin mi?" } ?? "",
+        .alert(buyukAlim.map { "\($0.gorevler.count) dosya, \(boyutYazi($0.bayt)) indirilsin mi?" } ?? "",
                isPresented: Binding(get: { buyukAlim != nil }, set: { if !$0 { buyukAlim = nil } }), presenting: buyukAlim) { a in
             Button("İndir") { var b = a; b.kusak = nil; Task { await Aktarim.shared.kuyrugaAl(b) } }
             Button("Vazgeç", role: .cancel) {}
@@ -311,7 +311,7 @@ struct KlasorEkrani: View {
             if yol.isEmpty && secili.isEmpty { Text("Masaüstü › Telefondan klasörüne").font(.caption).foregroundStyle(.secondary) }
             if secili.isEmpty {
                 Button { nereden = true } label: {
-                    Label("Telefondan gönder", systemImage: "plus").font(.headline).frame(maxWidth: .infinity).padding(8)
+                    Label("Telefondan gönder", systemImage: "arrow.up").font(.headline).frame(maxWidth: .infinity).padding(8)
                 }
                 .buttonStyle(.borderedProminent)
             } else {
@@ -415,14 +415,16 @@ struct KlasorEkrani: View {
     func altYazi(_ o: Oge) -> String? {
         if o.yol == Self.sonYol { return "Son 7 günde kaydedilenler" }
         if son || bulunan != nil, let t = o.tarih { // hangi klasörde, ne zaman (saatiyle): "dün kaydettiğim teklif"
-            let klasor = o.yol.split(separator: "\\").dropLast().last.map { Self.turkce[String($0)] ?? String($0) }
-            let zaman = Date(timeIntervalSince1970: t).formatted(date: .abbreviated, time: .shortened)
-            let boyut = o.klasor ? nil : ByteCountFormatter.string(fromByteCount: o.boyut ?? 0, countStyle: .file)
+            let klasor = o.yol.split(whereSeparator: { $0 == "\\" || $0 == "/" }).dropLast().last.map { Self.turkce[String($0)] ?? String($0) }
+            let d = Date(timeIntervalSince1970: t) // bu yıl: gün ay saat; eski: gün ay yıl
+            let zaman = Calendar.current.isDate(d, equalTo: .now, toGranularity: .year)
+                ? d.formatted(.dateTime.day().month(.abbreviated).hour().minute()) : d.formatted(.dateTime.day().month(.abbreviated).year())
+            let boyut = o.klasor ? nil : boyutYazi(o.boyut ?? 0)
             return [klasor, boyut, zaman].compactMap { $0 }.joined(separator: " · ")
         }
         let tarih = o.tarih.map { Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .omitted) }
         if o.klasor { return tarih }
-        let boyut = ByteCountFormatter.string(fromByteCount: o.boyut ?? 0, countStyle: .file)
+        let boyut = boyutYazi(o.boyut ?? 0)
         return [boyut, tarih].compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -446,34 +448,46 @@ enum Sabitler {
 struct AktarimCubugu: View {
     @ObservedObject private var a = Aktarim.shared
     @State private var acik = false
+    @State private var acilan: URL? // tek dosya geldiyse doğrudan açılır (bakılır, paylaşılır)
 
     var body: some View {
         let suren = a.satirlar.filter { !$0.bitti }
         let hatali = a.satirlar.filter(\.hatali).count
+        let parti = a.satirlar.filter { a.sonParti.contains($0.id) }
+        // son iş tek dosyaydı ve Dosyalar'a indi: çubuk adını söyler, dokununca o dosya açılır
+        let tek = suren.isEmpty && hatali == 0 && a.uyari == nil && parti.count == 1
+            ? parti.first.flatMap { s in Aktarim.telefondakiYer(s).map { (ad: s.ad, url: $0) } } : nil
         if !a.satirlar.isEmpty {
-            Button { acik = true } label: {
-                HStack(spacing: 10) {
-                    let eksik = hatali > 0 || a.uyari != nil // uyarı penceresi kapatılana kadar "hepsi" denmez
-                    Image(systemName: !suren.isEmpty ? "arrow.up.arrow.down.circle"
-                          : eksik ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
-                        .foregroundStyle(!suren.isEmpty ? Color.blue : eksik ? Color.orange : Color.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(!suren.isEmpty ? "\(suren.count) aktarım sürüyor" + (hatali > 0 ? " · \(hatali) olmadı" : "")
-                             : hatali > 0 ? "\(hatali) aktarım olmadı" : a.uyari ?? "Hepsi birebir doğrulandı")
-                            .lineLimit(1)
-                        if !suren.isEmpty, let alt = a.sicak ? "Telefon ısındı, yavaşlatıldı" : a.hizYazisi {
-                            Text(alt).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 0) {
+                Button { if let tek { acilan = tek.url } else { acik = true } } label: {
+                    HStack(spacing: 10) {
+                        let eksik = hatali > 0 || a.uyari != nil // uyarı penceresi kapatılana kadar "hepsi" denmez
+                        Image(systemName: !suren.isEmpty ? "arrow.up.arrow.down.circle"
+                              : eksik ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
+                            .foregroundStyle(!suren.isEmpty ? Color.blue : eksik ? Color.orange : Color.green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(!suren.isEmpty ? "\(suren.count) aktarım sürüyor" + (hatali > 0 ? " · \(hatali) olmadı" : "")
+                                 : hatali > 0 ? "\(hatali) aktarım olmadı" : a.uyari ?? tek.map { "\($0.ad) geldi" } ?? "Hepsi birebir doğrulandı")
+                                .lineLimit(1).truncationMode(.middle)
+                            if !suren.isEmpty, let alt = a.sicak ? "Telefon ısındı, yavaşlatıldı" : a.hizYazisi {
+                                Text(alt).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                        if !suren.isEmpty {
+                            ProgressView(value: suren.map(\.oran).reduce(0, +) / Double(suren.count)).frame(width: 90)
                         }
                     }
-                    Spacer()
-                    if !suren.isEmpty {
-                        ProgressView(value: suren.map(\.oran).reduce(0, +) / Double(suren.count)).frame(width: 90)
-                    }
-                    Image(systemName: "chevron.up").foregroundStyle(.secondary)
+                    .padding(.leading)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
+                .sheet(item: Binding(get: { acilan.map(Acilan.init) }, set: { acilan = $0?.url })) { TelefondakiDosya(url: $0.url) }
+                Button { acik = true } label: { // bütün liste
+                    Image(systemName: "chevron.up").foregroundStyle(.secondary)
+                        .padding(.horizontal).padding(.vertical, 12).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Aktarımlar")
             }
             .buttonStyle(.plain)
             .background(.bar)
@@ -502,7 +516,7 @@ struct AktarimListesi: View {
                     Spacer()
                     if !s.bitti { ProgressView(value: s.oran).frame(width: 70) }
                     if let u = Aktarim.telefondakiYer(s) {
-                        Image(systemName: "square.and.arrow.up").foregroundStyle(.blue).accessibilityLabel("Aç")
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityLabel("Aç")
                             .onTapGesture { acilan = u }
                     }
                 }
@@ -691,8 +705,17 @@ struct OnizlemeResmi: View {
 func belgeMi(_ o: Oge) -> Bool {
     let u = (o.ad as NSString).pathExtension.lowercased()
     return (o.boyut ?? 0) <= Sunucu.bakmaSiniri && ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "rtf",
-        "pages", "numbers", "key", "htm", "html", "md", "json", "xml", "log"].contains(u)
+        "pages", "numbers", "key", "htm", "html", "md", "json", "xml", "log", "dwg", "dxf", "zip", "rar", "7z"].contains(u)
 }
+
+/// "Sıfır KB" yerine "0 bayt": hep rakam.
+func boyutYazi(_ b: Int64) -> String { boyutYazici.string(fromByteCount: b) }
+private let boyutYazici: ByteCountFormatter = {
+    let f = ByteCountFormatter()
+    f.countStyle = .file
+    f.allowsNonnumericFormatting = false
+    return f
+}()
 
 /// PDF, Word, Excel…: geçici olarak iner (birebir doğrulanır), telefona kaydedilmeden açılır.
 struct BelgeEkrani: View {
@@ -709,7 +732,7 @@ struct BelgeEkrani: View {
                     if let dosya {
                         VStack(spacing: 4) {
                             Bakici(url: dosya)
-                            Text("Telefona kaydedilmedi, yalnız bakılıyor").font(.caption).foregroundStyle(.secondary)
+                            Text("Yalnız bakılıyor, telefona kaydedilmedi").font(.caption).foregroundStyle(.secondary)
                                 .accessibilityIdentifier("belgeAcik")
                         }
                     } else if let hata {
@@ -724,12 +747,12 @@ struct BelgeEkrani: View {
                         ShareLink(item: dosya) {
                             Label("Paylaş", systemImage: "square.and.arrow.up").font(.headline).frame(maxWidth: .infinity).padding(8)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
                     }
                     Button { al(); kapat() } label: {
                         Label("Telefona al", systemImage: "arrow.down").font(.headline).frame(maxWidth: .infinity).padding(8)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                 }
                 .padding(.horizontal)
             }
@@ -786,12 +809,15 @@ struct Bakici: View {
 struct OfisGorunum: View {
     let url: URL
     @State private var acik: URL?
+    static let onizlenen: Set<String> = ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "pages", "numbers", "key"]
     var body: some View {
+        let ofis = Self.onizlenen.contains(url.pathExtension.lowercased()) // DWG, zip: önizleme boş sayfa açardı
         VStack(spacing: 16) {
             Image(systemName: simge(url.lastPathComponent)).font(.system(size: 64)).foregroundStyle(.secondary)
-            Button("Belgeyi aç") { acik = url }.buttonStyle(.bordered)
+            if ofis { Button("Belgeyi aç") { acik = url }.buttonStyle(.bordered) }
+            else { Text(url.lastPathComponent).font(.headline).multilineTextAlignment(.center).padding(.horizontal) }
         }
-        .onAppear { acik = url }
+        .onAppear { if ofis { acik = url } }
         .quickLookPreview($acik)
     }
 }

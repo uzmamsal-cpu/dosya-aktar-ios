@@ -53,6 +53,12 @@ final class OnizlemeTesti: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Şantiye ölçüleri'")).firstMatch
             .waitForExistence(timeout: 5), "metnin içi görünmüyor")
         ekran(app, "9-metin")
+        // DWG: önizlemesi yok, dokununca adı ve Paylaş görünür (seçilmez)
+        app.buttons["Kapat"].tap()
+        satiraDokun(app, app.staticTexts["cizim.dwg"])
+        XCTAssertTrue(app.descendants(matching: .any)["belgeAcik"].waitForExistence(timeout: 20), "çizim açılmadı")
+        XCTAssertTrue(app.buttons["Paylaş"].exists, "çizimde Paylaş yok")
+        ekran(app, "9b-cizim")
         // Word ve Excel Apple'ın tam ekran önizlemesinde (ayrı süreç: kapatma düğmesine test dokunamaz,
         // her belgeden sonra uygulama yeniden açılır). İçerik bulutta yavaş gelir: yazısı beklenir.
         for (ad, icerik, resim) in [("teklif.docx", "çamaşır", "10-word"), ("liste.xlsx", "Kurutma", "11-excel")] {
