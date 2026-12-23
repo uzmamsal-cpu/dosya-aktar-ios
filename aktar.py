@@ -290,6 +290,51 @@ def listele(klasor):
     return ogeler
 
 
+# "Son dosyalar": kullanıcının kaydettiği belge, resim, çizim; program ve kod klasörleri gürültü yapmasın diye atlanır
+SON_UZANTI = set(("pdf doc docx xls xlsx ppt pptx odt ods odp rtf txt csv dwg dxf jpg jpeg png heic heif gif webp "
+                  "tif tiff bmp dng mp4 mov m4v avi mkv mp3 m4a wav zip rar 7z pages numbers key").split())
+SON_ATLA = {"node_modules", "__pycache__", "venv", ".venv", "site-packages", "Programlarım"}
+
+
+def son_kokleri():
+    ev = os.path.expanduser("~")
+    return [os.path.join(ev, k) for k in ("Desktop", "Documents", "Downloads") if os.path.isdir(os.path.join(ev, k))]
+
+
+def son_dosyalar(kokler, gun=7, en_cok=100, sure=3.0):
+    """Son `gun` günde değişen dosyalar, yeniden eskiye. Git klasörü olan yer (kod projesi) atlanır.
+    Çok büyük ağaçta `sure` saniyede durur; kesik=True döner."""
+    sinir, bitis, veri = time.time() - gun * 86400, time.monotonic() + sure, _veri_yolu()
+    bulunan, kesik = [], False
+    yigin = list(reversed(kokler))
+    while yigin:
+        if time.monotonic() > bitis:
+            kesik = True
+            break
+        try:
+            girdiler = list(os.scandir(yigin.pop()))
+        except OSError:
+            continue
+        if any(e.name == ".git" for e in girdiler):
+            continue
+        for e in girdiler:
+            try:
+                st = e.stat(follow_symlinks=False)  # Windows'ta klasör okunurken gelir, ayrıca diske gidilmez
+                if gizli(st) or e.is_symlink() or e.is_junction() or os.path.normcase(e.path) == veri:
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    if e.name not in SON_ATLA:
+                        yigin.append(e.path)
+                elif st.st_mtime >= sinir and os.path.splitext(e.name)[1][1:].lower() in SON_UZANTI \
+                        and not e.name.startswith("~$") and _gonderilebilir(e.path):
+                    bulunan.append({"ad": e.name, "yol": e.path, "klasor": False,
+                                    "boyut": st.st_size, "tarih": int(st.st_mtime)})
+            except OSError:
+                continue
+    bulunan.sort(key=lambda o: -o["tarih"])
+    return bulunan[:en_cok], kesik
+
+
 _telefona_kilidi = threading.Lock()
 
 
@@ -653,7 +698,8 @@ class Isleyici(BaseHTTPRequestHandler):
                    ("GET", "/api/agac"): self._agac, ("GET", "/api/onizleme"): self._onizleme,
                    ("PUT", "/api/yukle"): self._yukle, ("DELETE", "/api/yukle"): self._parca_sil,
                    ("GET", "/api/yukle/durum"): self._yukle_durum, ("GET", "/api/bekleyen"): self._bekleyen,
-                   ("DELETE", "/api/bekleyen"): self._bekleyen_sil}.get((self.command, u.path))
+                   ("DELETE", "/api/bekleyen"): self._bekleyen_sil,
+                   ("GET", "/api/son"): self._son}.get((self.command, u.path))
             if not yol:
                 raise Hata(404, "Yok")
             yol(q)
@@ -737,6 +783,10 @@ class Isleyici(BaseHTTPRequestHandler):
         ust = os.path.dirname(klasor)
         self._json({"yol": klasor, "ust": "" if ust == klasor else ust,
                     "ad": os.path.basename(klasor) or klasor, "ogeler": ogeler})
+
+    def _son(self, q):
+        ogeler, kesik = son_dosyalar(son_kokleri())
+        self._json({"yol": "", "ust": None, "ad": "Son dosyalar", "ogeler": ogeler, "kesik": kesik})
 
     def _bekleyen(self, q):
         """Bilgisayardan telefona gönderilenler: telefon açılınca bunları kendiliğinden alır."""

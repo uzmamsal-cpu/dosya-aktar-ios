@@ -120,34 +120,44 @@ struct KlasorEkrani: View {
     @State private var belge: Oge? // PDF, Word… kaydetmeden bakılan
     @State private var siralanmis: [Oge] = [] // bir kez sıralanır: büyük klasörde her dokunuşta yeniden sıralanmasın
     @AppStorage("yeniUstte") private var yeniUstte = false
+    @AppStorage("sabitler") private var sabitlerMetni = ""
+
+    static let sonYol = "son:" // "Son dosyalar" ekranı (bilgisayardaki bir yol değil)
+    var son: Bool { yol == Self.sonYol }
+    var klasorde: Bool { !yol.isEmpty && !son }
 
     /// Telefondan gönderilenlerin gideceği klasör: açık klasör, ilk ekranda Masaüstü › Telefondan.
-    var hedef: String? { yol.isEmpty ? liste?.varsayilan : yol }
+    var hedef: String? { yol.isEmpty ? liste?.varsayilan : son ? nil : yol }
 
     var body: some View {
         List {
             if let hata { Text(hata).foregroundStyle(.red) }
             ForEach(siralanmis) { satir($0) }
-            if liste?.ogeler.isEmpty == true { Text("Klasör boş").foregroundStyle(.secondary) }
+            if liste?.ogeler.isEmpty == true { Text(son ? "Son 7 günde kaydedilen dosya yok" : "Klasör boş").foregroundStyle(.secondary) }
         }
         .listStyle(.plain)
-        .navigationTitle(liste?.ad ?? (yol.isEmpty ? "Bilgisayar" : (yol as NSString).lastPathComponent))
+        .navigationTitle(liste?.ad ?? (yol.isEmpty ? "Bilgisayar" : son ? "Son dosyalar" : (yol as NSString).lastPathComponent))
         .navigationBarTitleDisplayMode(.inline)
         .task { await yukle() }
         .refreshable { await yukle() }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if hedef != nil { islemler } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if hedef != nil || !secili.isEmpty { islemler } }
         .toolbar {
-            if !yol.isEmpty {
+            if klasorde {
                 Menu {
                     Picker("Sırala", selection: $yeniUstte) {
                         Text("Ada göre").tag(false)
                         Text("En yeni üstte").tag(true)
                     }
-                } label: { Image(systemName: "arrow.up.arrow.down") }
-                .accessibilityLabel("Sırala")
+                    let sabit = Sabitler.coz(sabitlerMetni).contains { $0.yol == yol }
+                    Button { sabitlerMetni = Sabitler.degistir(sabitlerMetni, ad: liste?.ad ?? yol, yol: yol) } label: {
+                        Label(sabit ? "Baştan kaldır" : "Başa sabitle", systemImage: sabit ? "pin.slash" : "pin")
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("Seçenekler")
             }
         }
-        .onChange(of: yeniUstte) { y in if let l = liste { siralanmis = Self.sirala(l.ogeler, kok: yol.isEmpty, yeni: y) } }
+        .onChange(of: yeniUstte) { y in if let l = liste { siralanmis = Self.sirala(l.ogeler, kok: !klasorde, yeni: y) } }
+        .onChange(of: sabitlerMetni) { _ in if yol.isEmpty, let l = liste { siralanmis = ilkEkran(l.ogeler) } }
         .confirmationDialog("Telefondan gönder", isPresented: $nereden) {
             Button("Fotoğraflar'dan") { Task { await fotoIzni() } }
             Button("Dosyalar'dan") { dosyaSec = true }
@@ -186,8 +196,11 @@ struct KlasorEkrani: View {
 
     @ViewBuilder func satir(_ o: Oge) -> some View {
         let icerik = HStack(spacing: 12) {
-            if o.klasor {
-                Image(systemName: "folder.fill").font(.title2).foregroundStyle(.blue).frame(width: 44)
+            if o.yol == Self.sonYol {
+                Image(systemName: "clock.fill").font(.title2).foregroundStyle(.orange).frame(width: 44)
+            } else if o.klasor {
+                Image(systemName: yol.isEmpty && Sabitler.coz(sabitlerMetni).contains { $0.yol == o.yol } ? "pin.circle.fill" : "folder.fill")
+                    .font(.title2).foregroundStyle(.blue).frame(width: 44)
             } else {
                 KucukResim(oge: o)
             }
@@ -207,6 +220,14 @@ struct KlasorEkrani: View {
         .padding(.vertical, 6)
         if o.klasor {
             NavigationLink(value: o.yol) { icerik }
+                .contextMenu {
+                    if o.yol != Self.sonYol {
+                        let sabit = Sabitler.coz(sabitlerMetni).contains { $0.yol == o.yol }
+                        Button { sabitlerMetni = Sabitler.degistir(sabitlerMetni, ad: o.ad, yol: o.yol) } label: {
+                            Label(sabit ? "Baştan kaldır" : "Başa sabitle", systemImage: sabit ? "pin.slash" : "pin")
+                        }
+                    }
+                }
         } else {
             // Resmi olan dosyaya dokununca büyük açılır; diğerleri dokununca seçilir
             icerik.contentShape(Rectangle()).onTapGesture {
@@ -260,9 +281,9 @@ struct KlasorEkrani: View {
 
     func yukle() async {
         do {
-            let l = try await Sunucu.shared.liste(yol)
+            let l = son ? try await Sunucu.shared.son() : try await Sunucu.shared.liste(yol)
             if let v = l.varsayilan { UserDefaults.standard.set(v, forKey: Aktarim.varsayilanAnahtari) }
-            siralanmis = Self.sirala(l.ogeler, kok: yol.isEmpty, yeni: yeniUstte)
+            siralanmis = yol.isEmpty ? ilkEkran(l.ogeler) : Self.sirala(l.ogeler, kok: son, yeni: yeniUstte)
             secili.formIntersection(l.ogeler.map(\.yol)) // bilgisayarda silinen seçili kalmasın (düğmedeki sayı doğru olsun)
             liste = l
             hata = nil
@@ -271,15 +292,44 @@ struct KlasorEkrani: View {
         }
     }
 
+    /// İlk ekran: Son dosyalar, başa sabitlenen klasörler, sonra Masaüstü, Belgeler, sürücüler.
+    func ilkEkran(_ yerler: [Oge]) -> [Oge] {
+        let sabitler = Sabitler.coz(sabitlerMetni).map { Oge(ad: $0.ad, yol: $0.yol, klasor: true, boyut: nil, tarih: nil) }
+        let kalan = yerler.filter { y in !sabitler.contains { $0.yol == y.yol } } // aynı satır iki kez olmasın
+        return [Oge(ad: "Son dosyalar", yol: Self.sonYol, klasor: true, boyut: nil, tarih: nil)] + sabitler + kalan
+    }
+
     func hataGoster(_ e: Error) {
         if case SunucuHatasi.pinGerekli = e { Aktarim.shared.pinGerekli = true } else { hata = e.localizedDescription }
     }
 
     func altYazi(_ o: Oge) -> String? {
+        if o.yol == Self.sonYol { return "Son 7 günde kaydedilenler" }
+        if son, let t = o.tarih { // hangi klasörde, ne zaman (saatiyle): "dün kaydettiğim teklif"
+            let klasor = o.yol.split(separator: "\\").dropLast().last.map(String.init)
+            let zaman = Date(timeIntervalSince1970: t).formatted(date: .abbreviated, time: .shortened)
+            return [klasor, ByteCountFormatter.string(fromByteCount: o.boyut ?? 0, countStyle: .file), zaman].compactMap { $0 }.joined(separator: " · ")
+        }
         let tarih = o.tarih.map { Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .omitted) }
         if o.klasor { return tarih }
         let boyut = ByteCountFormatter.string(fromByteCount: o.boyut ?? 0, countStyle: .file)
         return [boyut, tarih].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// İlk ekranın başına sabitlenen klasörler; telefonda saklanır (ad + bilgisayardaki yol).
+enum Sabitler {
+    struct Sabit: Codable, Equatable { let ad: String; let yol: String }
+
+    static func coz(_ metin: String) -> [Sabit] {
+        (try? JSONDecoder().decode([Sabit].self, from: Data(metin.utf8))) ?? []
+    }
+
+    /// Sabit değilse sona ekler, sabitse kaldırır.
+    static func degistir(_ metin: String, ad: String, yol: String) -> String {
+        var l = coz(metin)
+        if l.contains(where: { $0.yol == yol }) { l.removeAll { $0.yol == yol } } else { l.append(Sabit(ad: ad, yol: yol)) }
+        return String(decoding: (try? JSONEncoder().encode(l)) ?? Data("[]".utf8), as: UTF8.self)
     }
 }
 

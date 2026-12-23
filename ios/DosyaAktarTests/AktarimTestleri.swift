@@ -702,6 +702,25 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertEqual(s.map(\.ad), ["K", "b.jpg", "c.jpg", "a.jpg"]) // klasör yine üstte
     }
 
+    /// Son dosyalar: deneme klasöründeki dosyalar yeniden eskiye gelir; klasör ve git projesi girmez.
+    func testSonDosyalar() async throws {
+        let l = try await Sunucu.shared.son()
+        XCTAssertEqual(l.ad, "Son dosyalar")
+        XCTAssertTrue(l.ogeler.contains { $0.ad == "not.txt" })
+        XCTAssertFalse(l.ogeler.contains { $0.klasor })
+        let t = l.ogeler.compactMap(\.tarih)
+        XCTAssertEqual(t, t.sorted(by: >))
+    }
+
+    func testSabitler() {
+        var m = Sabitler.degistir("", ad: "Teklifler", yol: "C:\\Teklifler")
+        m = Sabitler.degistir(m, ad: "Çizim", yol: "D:\\Çizim")
+        XCTAssertEqual(Sabitler.coz(m).map(\.ad), ["Teklifler", "Çizim"])
+        m = Sabitler.degistir(m, ad: "Teklifler", yol: "C:\\Teklifler") // ikinci kez: kaldırır
+        XCTAssertEqual(Sabitler.coz(m), [Sabitler.Sabit(ad: "Çizim", yol: "D:\\Çizim")])
+        XCTAssertEqual(Sabitler.coz("bozuk"), [])
+    }
+
 
     /// Dosyalar'a alınan dosya Aktarımlar'dan açılır; Fotoğraflar'a giden ya da silinen için düğme çıkmaz.
     func testTelefondakiYer() throws {

@@ -738,6 +738,40 @@ class Surdurme(Temel):
 
 
 class Liste(Temel):
+    def test_son_dosyalar(self):
+        def yaz(goreli, gun_once=0, veri=b"x"):
+            y = os.path.join(self.kok, *goreli.split("/"))
+            os.makedirs(os.path.dirname(y), exist_ok=True)
+            with open(y, "wb") as f:
+                f.write(veri)
+            t = time.time() - gun_once * 86400
+            os.utime(y, (t, t))
+            return y
+        for y in ("ş.txt", "alt klasör/b.txt"):  # kurulumdaki dosyalar listeye girmesin
+            os.utime(os.path.join(self.kok, y), (0, 0))
+        yaz("teklif.pdf", 1)
+        yaz("alt klasör/derin/ölçü.dwg", 0.5, b"dwg!")
+        yaz("eski.pdf", 10)  # 7 günden eski
+        yaz("kod.py")  # belge değil
+        yaz("~$teklif.docx")  # Word'ün açıkken bıraktığı kilit dosyası
+        yaz("proje/.git/HEAD")
+        yaz("proje/resim.png")  # kod projesi (git klasörü olan yer) atlanır
+        yaz("node_modules/a.png")
+        yaz("Programlarım/p/rapor.pdf")
+        g = yaz("gizli.pdf")
+        subprocess.run(["attrib", "+h", g], check=True)
+        ogeler, kesik = aktar.son_dosyalar([self.kok])
+        self.assertEqual([o["ad"] for o in ogeler], ["ölçü.dwg", "teklif.pdf"])  # yeniden eskiye
+        self.assertEqual((ogeler[0]["boyut"], kesik), (4, False))
+        self.assertEqual(len(aktar.son_dosyalar([self.kok], en_cok=1)[0]), 1)
+        self.assertTrue(aktar.son_dosyalar([self.kok], sure=-1)[1])  # süre dolunca kesik
+        c = self.giris()
+        self.assertEqual(self.istek("GET", "/api/son")[0], 401)
+        with mock.patch.object(aktar, "son_kokleri", lambda: [self.kok]):
+            kod, _, govde = self.istek("GET", "/api/son", cerez=c)
+        d = json.loads(govde)
+        self.assertEqual((kod, d["ad"], [o["ad"] for o in d["ogeler"]]), (200, "Son dosyalar", ["ölçü.dwg", "teklif.pdf"]))
+
     def test_bozuk_unicode_adli_dosya_listeyi_bozmaz(self):
         c = self.giris()
         try:

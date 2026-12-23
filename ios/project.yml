@@ -26,8 +26,8 @@ targets:
       properties:
         CFBundleDisplayName: Dosya Aktar
         CFBundleDevelopmentRegion: tr
-        CFBundleShortVersionString: "1.4"
-        CFBundleVersion: "16"
+        CFBundleShortVersionString: "1.5"
+        CFBundleVersion: "17"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

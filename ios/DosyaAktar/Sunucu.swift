@@ -110,6 +110,11 @@ final class Sunucu {
         try JSONDecoder().decode(Liste.self, from: try await veri(istek("/api/liste", [("yol", yol)])).0)
     }
 
+    /// Masaüstü, Belgeler, İndirilenler'de son 7 günde değişen dosyalar (yeniden eskiye).
+    func son() async throws -> Liste {
+        try JSONDecoder().decode(Liste.self, from: try await veri(istek("/api/son")).0)
+    }
+
     /// Bilgisayarda sağ tık → Gönder → Telefon ile gönderilenler.
     func bekleyen() async throws -> [Oge] {
         struct Y: Decodable { let ogeler: [Oge] }

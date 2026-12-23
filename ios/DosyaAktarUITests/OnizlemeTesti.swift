@@ -71,6 +71,17 @@ final class OnizlemeTesti: XCTestCase {
         ekran(app, "11-excel")
         kapatOnizleme(app)
         XCTAssertTrue(app.buttons["Belgeyi aç"].waitForExistence(timeout: 5), "önizleme kapanınca belge ekranına dönülmedi")
+        // İlk ekran: Son dosyalar
+        app.buttons["Kapat"].tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let son = app.staticTexts["Son dosyalar"]
+        XCTAssertTrue(son.waitForExistence(timeout: 15), "ilk ekranda Son dosyalar yok")
+        son.tap()
+        XCTAssertTrue(app.navigationBars["Son dosyalar"].waitForExistence(timeout: 15), "Son dosyalar açılmadı")
+        sleep(3) // liste gelsin
+        XCTAssertFalse(app.staticTexts["Son 7 günde kaydedilen dosya yok"].exists, "Son dosyalar boş")
+        XCTAssertGreaterThan(app.collectionViews.firstMatch.cells.count, 1)
+        ekran(app, "12-son-dosyalar")
     }
 
     /// Apple'ın tam ekran önizlemesindeki "Bitti" düğmesi (dil İngilizce ya da Türkçe olabilir).

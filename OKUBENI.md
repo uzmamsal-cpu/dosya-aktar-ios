@@ -15,7 +15,9 @@ Tailscale üzerinden çalışır; mobil veride de olur (bilgisayar açıkken).
 - **Telefona al:** seç → Telefona al. Fotoğraf/video Fotoğraflar'a, diğerleri Dosyalar › Dosya Aktar'a.
 - **Bakmak:** fotoğraf/videoya dokun → büyük açılır; iki parmakla ya da çift dokunarak büyüt, sağa/sola kaydırınca sonraki.
   PDF, Word, Excel'e dokun → telefona kaydetmeden açılır.
-- **Sırala:** klasörde sağ üstteki ok → Ada göre / En yeni üstte.
+- **Sırala:** klasörde sağ üstteki üç nokta → Ada göre / En yeni üstte.
+- **Son dosyalar:** ilk ekranın başında. Masaüstü, Belgeler, İndirilenler'de son 7 günde kaydedilen belge, resim, çizim (en çok 100). Programlarım ve kod klasörleri girmez.
+- **Başa sabitle:** klasörde üç nokta → Başa sabitle (ya da ilk ekranda klasöre basılı tut). Sabitlenenler ilk ekranda görünür.
 - **Telefondan gönder:** klasöre gir → Telefondan gönder (ilk ekranda: Masaüstü › Telefondan).
   Aynı adda dosya varsa üstüne yazmaz, "ad (1)" olur. Düzenlenmiş fotoğrafın yalnız düzenlenmiş hâli gider.
 - **Bilgisayardan telefona:** dosyaya sağ tık → Gönder → Telefon (Dosya Aktar). Telefonda uygulama açılınca kendiliğinden iner.
