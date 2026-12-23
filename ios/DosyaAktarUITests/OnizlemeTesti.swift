@@ -61,18 +61,15 @@ final class OnizlemeTesti: XCTestCase {
         word.tap()
         sleep(6) // iner, tam ekran önizleme açılır
         ekran(app, "10-word")
-        kapatOnizleme(app)
+        belgedenCik(app)
         // Excel
-        app.buttons["Kapat"].tap()
         let excel = app.staticTexts["liste.xlsx"]
         for _ in 0..<8 where !excel.exists || !excel.isHittable { app.swipeDown(); sleep(1) }
         excel.tap()
         sleep(6)
         ekran(app, "11-excel")
-        kapatOnizleme(app)
-        XCTAssertTrue(app.buttons["Belgeyi aç"].waitForExistence(timeout: 5), "önizleme kapanınca belge ekranına dönülmedi")
+        belgedenCik(app)
         // İlk ekran: Son dosyalar
-        app.buttons["Kapat"].tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let son = app.staticTexts["Son dosyalar"]
         XCTAssertTrue(son.waitForExistence(timeout: 15), "ilk ekranda Son dosyalar yok")
@@ -94,11 +91,14 @@ final class OnizlemeTesti: XCTestCase {
         ekran(app, "13-arama")
     }
 
-    /// Apple'ın tam ekran önizlemesindeki "Bitti" düğmesi (dil İngilizce ya da Türkçe olabilir).
-    func kapatOnizleme(_ app: XCUIApplication) {
-        for ad in ["Done", "Bitti"] where app.buttons[ad].exists { app.buttons[ad].tap(); sleep(1); return }
-        app.swipeDown(velocity: .fast) // düğme bulunamazsa aşağı çekerek kapanır
-        sleep(1)
+    /// Apple'ın tam ekran önizlemesini, sonra belge ekranını kapatır; önizleme yeniden açılmamalı, listeye dönülmeli.
+    /// (Aşağı çekme bazen ikisini birden kapatır: o da doğru.)
+    func belgedenCik(_ app: XCUIApplication) {
+        if let ad = ["Close", "Done", "Bitti"].first(where: { app.buttons[$0].exists }) { app.buttons[ad].tap() }
+        else { app.swipeDown(velocity: .fast) }
+        sleep(2)
+        if app.buttons["Belgeyi aç"].exists { app.buttons["Kapat"].tap(); sleep(1) }
+        XCTAssertTrue(app.buttons["Telefondan gönder"].waitForExistence(timeout: 10), "önizleme kapanınca listeye dönülmedi")
     }
 
     func ekran(_ app: XCUIApplication, _ ad: String) {
