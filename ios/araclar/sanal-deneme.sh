@@ -13,6 +13,11 @@ echo "Sanal iPhone: $CIHAZ"
 # Takılan xcodebuild (bulut aksaklığı, deneme hiç başlamıyor) bütün saati yemesin: süre dolunca kapatılır
 sureli() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 xcrun simctl boot "$CIHAZ"; xcrun simctl bootstatus "$CIHAZ" -b
+# Bazen açılış yarıda kalıyor (bootstatus "Finished" ama cihaz yok sayılıyor): silinip bir kez daha açılır
+if ! xcrun simctl list devices | grep "$CIHAZ" | grep -q Booted; then
+  echo "Sanal iPhone açılmadı, silinip yeniden açılıyor"
+  xcrun simctl shutdown "$CIHAZ"; xcrun simctl erase "$CIHAZ"; xcrun simctl boot "$CIHAZ"; xcrun simctl bootstatus "$CIHAZ" -b
+fi
 
 AD=bilgisayar.deneme.test
 T=$(mktemp -d); OSSL="$(brew --prefix openssl@3)/bin/openssl"
