@@ -554,6 +554,18 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertTrue(l.ogeler.contains { $0.ad == ad })
     }
 
+    /// Okunamayan geçmiş, inmiş ama doğrulanmamış dosyaları silmez; bozuk dosya kenara alınır (Fable 22).
+    func testBozukGecmisBekleyenleriSilmez() async throws {
+        let dosya = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        try Data("bozuk{".utf8).write(to: dosya)
+        let inen = Aktarim.gelen.appendingPathComponent("bekleyen-" + UUID().uuidString)
+        try Data("x".utf8).write(to: inen)
+        _ = await MainActor.run { Aktarim(ayar: .default, gecmis: dosya) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: inen.path), "bekleyen dosya silindi")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dosya.appendingPathExtension("bozuk").path), "bozuk geçmiş kenara alınmadı")
+        try? FileManager.default.removeItem(at: inen)
+    }
+
     /// Dosyalar'dan çoklu seçim: ilki kopyalanırken hepsi listede görünür, sonra hepsi gider.
     func testDosyalardanHepsiBastanListede() async throws {
         let a = Aktarim(ayar: .default)

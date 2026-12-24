@@ -40,9 +40,12 @@ enum Fotograf {
     static let sonGonderimAnahtari = "yeniCekilenlerTarihi"
     static let adayAnahtari = "yeniCekilenlerAday" // gönderim hatasız bitince sonGonderim olur
     static let pcdenGelenAnahtari = "pcdenGelenFotolar"
+    private static let pcdenKilit = NSLock()
 
     /// Bilgisayardan alınıp Fotoğraflar'a konanlar: "Yeni çekilenler" onları geri göndermesin.
     static func pcdenGeldi(_ kimlik: String) {
+        pcdenKilit.lock() // birlikte biten doğrulamalar aynı anda yazar: biri kaybolup geri gönderilmesin
+        defer { pcdenKilit.unlock() }
         let l = UserDefaults.standard.stringArray(forKey: pcdenGelenAnahtari) ?? []
         UserDefaults.standard.set(Array((l + [kimlik]).suffix(5000)), forKey: pcdenGelenAnahtari)
     }

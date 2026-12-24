@@ -119,6 +119,8 @@ final class Aktarim: NSObject, ObservableObject {
     // Bu değişkenlere yalnız ana iş parçacığında dokunulur (oturumun temsilci kuyruğu .main).
     private var oturum: URLSession!
     private let gecmis: URL?
+    private var temizlemeYok = false // geçmiş okunamadı: bekleyen dosyalar sahipsiz sanılıp silinmesin
+    private var kayitKapali = false // telefon kilidi hiç açılmadan okunamadı: üzerine boş liste yazılmasın
     private let yazmaKuyrugu = DispatchQueue(label: "aktarim.gecmis", qos: .utility)
     private var dizin: [String: Int] = [:]     // iş kimliği → satır sırası
     private var kayit: [Int: Gorev] = [:]      // canlı görev → iş
@@ -159,12 +161,20 @@ final class Aktarim: NSObject, ObservableObject {
         self.gecmis = gecmis
         super.init()
         if let gecmis {
-            satirlar = (try? JSONDecoder().decode([Satir].self, from: Data(contentsOf: gecmis))) ?? []
+            if let veri = try? Data(contentsOf: gecmis) {
+                if let s = try? JSONDecoder().decode([Satir].self, from: veri) { satirlar = s } else { // biçim bozuk: kenara
+                    try? FileManager.default.moveItem(at: gecmis, to: gecmis.appendingPathExtension("bozuk"))
+                    temizlemeYok = true
+                }
+            } else if FileManager.default.fileExists(atPath: gecmis.path) {
+                temizlemeYok = true
+                kayitKapali = true
+            }
             dizinKur()
             // İnmiş ama doğrulanmadan kalmış dosya yeniden inmez, açılınca doğrulanır; sahipsiz kalan silinir
             let bekleyen = Set(satirlar.filter { !$0.bitti }.compactMap(\.gorev.inen))
             for u in (try? FileManager.default.contentsOfDirectory(at: Self.gelen, includingPropertiesForKeys: nil)) ?? []
-            where !bekleyen.contains(u.lastPathComponent) {
+            where !temizlemeYok && !bekleyen.contains(u.lastPathComponent) {
                 try? FileManager.default.removeItem(at: u)
             }
             _ = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
@@ -326,7 +336,7 @@ final class Aktarim: NSObject, ObservableObject {
 
     func kaydet() {
         kayitBekliyor = false
-        guard let gecmis else { return }
+        guard let gecmis, !kayitKapali else { return }
         var basarili = 0 // başarıyla bitenlerin en yeni 2000'i; olmayanlar ve sürenler hep kalır
         let tutulan = satirlar.filter { s in
             guard s.bitti && !s.hatali else { return true }
@@ -344,8 +354,9 @@ final class Aktarim: NSObject, ObservableObject {
     /// aktarımları geciktirir, Fotoğraflar'dan hazırlama durur. Hepsi başlayınca ekran yine kendiliğinden kapanır;
     /// 2 dk hiç ilerleme yoksa da (bilgisayar kapalı) kapanır, ekran boşuna açık kalmaz.
     var ekranAcikKalmali: Bool {
-        if hazirlaniyor || !yerelIs.isEmpty || !hazirlanacak.isEmpty { return true }
-        return !sira.isEmpty && Date().timeIntervalSince(sonHareket) < Self.hareketsizSinir
+        if hazirlaniyor || !yerelIs.isEmpty { return true }
+        // 2 GB sınırında bekleyen hazırlık da sayılır ama bilgisayar kapalıysa ekran pil bitene dek açık kalmasın
+        return !(sira.isEmpty && hazirlanacak.isEmpty) && Date().timeIntervalSince(sonHareket) < Self.hareketsizSinir
     }
 
     private func hareket() { sonHareket = Date() }
@@ -430,6 +441,7 @@ final class Aktarim: NSObject, ObservableObject {
             catch {}
         }
         guard let hedef else {
+            if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) } // Dosyalar'da kopyası kalmasın
             return await MainActor.run { uyari = "Bilgisayara ulaşılamadı; dosyayı yeniden gönderin" }
         }
         await dosyalardan([url], pcKlasor: hedef)
@@ -445,7 +457,7 @@ final class Aktarim: NSObject, ObservableObject {
         for u in (try? FileManager.default.contentsOfDirectory(at: Self.giden, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
             let ad = u.lastPathComponent
             let tarih = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantFuture
-            if tarih < acilis && !kullanilan.contains(ad) && !kullanilan.contains((ad as NSString).deletingPathExtension) {
+            if !temizlemeYok && tarih < acilis && !kullanilan.contains(ad) && !kullanilan.contains((ad as NSString).deletingPathExtension) {
                 try? FileManager.default.removeItem(at: u) // önceki açılıştan sahipsiz kalmış geçici dosya yer tutmasın
             }
         }
@@ -522,7 +534,10 @@ final class Aktarim: NSObject, ObservableObject {
         bitenTamam = 0
         bitenHatali = 0
         if let aday = UserDefaults.standard.object(forKey: Fotograf.adayAnahtari) as? Date { // "Yeni çekilenler" partisi
-            if h == 0 && t > 0 { UserDefaults.standard.set(aday, forKey: Fotograf.sonGonderimAnahtari) }
+            // olmayan sayısı bellekte: uygulama arada kapandıysa listedeki olmayan fotoğraflara da bakılır
+            if h == 0 && t > 0 && !satirlar.contains(where: { $0.hatali && $0.gorev.varlik != nil }) {
+                UserDefaults.standard.set(aday, forKey: Fotograf.sonGonderimAnahtari)
+            }
             UserDefaults.standard.removeObject(forKey: Fotograf.adayAnahtari)
         }
         guard t + h > 0, UIApplication.shared.applicationState != .active else { return }
@@ -809,7 +824,8 @@ final class Aktarim: NSObject, ObservableObject {
 
     private func bitir(_ g: Gorev, hata: String?, yer: String? = nil, ad: String? = nil) {
         hareket()
-        if hata == nil, g.tur == .gonder { gidenSil(g) } // olmayanın dosyası "Yeniden dene" için kalır
+        // olmayanın dosyası "Yeniden dene" için kalır; Fotoğraflar'dan gelenin kopyası silinir (yeniden hazırlanır, telefon dolmaz)
+        if g.tur == .gonder, hata == nil || g.varlik != nil { gidenSil(g) }
         if hata == nil { bitenTamam += 1 } else if hata != "Durduruldu" { bitenHatali += 1 }
         sonBayt[g.kimlik] = nil
         guncelle(g.kimlik) {
@@ -904,7 +920,9 @@ final class Aktarim: NSObject, ObservableObject {
                     h.inen = nil
                     switch e as? AktarimHatasi {
                     case .bozuk: self.bozukGeldi(h)
-                    case .yok: self.tekrar(h, "Fotoğraflar almadı")
+                    case .yok: // Fotoğraflar dosyayı alıp reddetti: yeniden inen Dosyalar'a konur, 12 kez inmez
+                        h.fotograflara = false
+                        self.tekrar(h, "Fotoğraflar almadı")
                     case nil: self.bitir(h, hata: e.localizedDescription)
                     }
                 }
