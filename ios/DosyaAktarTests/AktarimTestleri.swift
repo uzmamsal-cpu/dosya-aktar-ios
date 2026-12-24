@@ -229,6 +229,12 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertFalse(Aktarim.eskiOturum("oturum=yeni", simdiki: "yeni"))
         XCTAssertFalse(Aktarim.eskiOturum("oturum=eski", simdiki: nil)) // oturum yok: PIN sorulur
         XCTAssertFalse(Aktarim.eskiOturum(nil, simdiki: "yeni")) // çerez bilinmiyor: PIN sorulur, döngü yok
+        // ulaşılamayınca hangisinin kapalı olduğu söylenir
+        XCTAssertEqual(SunucuHatasi.baglantiYok(URLError(.cannotFindHost)).errorDescription, "Telefonda Tailscale kapalı")
+        XCTAssertEqual(SunucuHatasi.baglantiYok(URLError(.notConnectedToInternet)).errorDescription, "Telefonda internet yok")
+        XCTAssertEqual(SunucuHatasi.baglantiYok(kod: 502).errorDescription, "Bilgisayardaki Dosya Aktar kapalı")
+        XCTAssertEqual(SunucuHatasi.baglantiYok(URLError(.timedOut)).errorDescription, "Bilgisayar kapalı ya da uykuda")
+        XCTAssertEqual(SunucuHatasi.baglantiYok().errorDescription, "Bilgisayar kapalı ya da uykuda")
     }
 
     /// Fotoğraf uyarısı: izinsiz ve kaynağı çıkmayan ayrı ayrı söylenir.

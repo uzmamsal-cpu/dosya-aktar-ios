@@ -41,12 +41,22 @@ struct AgacDosya: Decodable {
 }
 
 enum SunucuHatasi: LocalizedError {
-    case pinGerekli, ulasilamadi, mesaj(String)
+    case pinGerekli, ulasilamadi(String), mesaj(String)
     var errorDescription: String? {
         switch self {
         case .pinGerekli: return "PIN gerekli"
-        case .ulasilamadi: return "Bilgisayara ulaşılamadı. Tailscale açık mı, bilgisayar açık mı?"
+        case .ulasilamadi(let neden): return neden
         case .mesaj(let m): return m
+        }
+    }
+
+    /// Hangisi kapalı: Tailscale'se kullanıcı yolda açar; bilgisayar ya da programsa boşuna denemez.
+    static func baglantiYok(_ e: Error? = nil, kod: Int = 0) -> SunucuHatasi {
+        if [502, 503, 504].contains(kod) { return .ulasilamadi("Bilgisayardaki Dosya Aktar kapalı") } // Tailscale var, program yok
+        switch (e as? URLError)?.code {
+        case .cannotFindHost?, .dnsLookupFailed?: return .ulasilamadi("Telefonda Tailscale kapalı") // bilgisayarın adı yalnız Tailscale'de çözülür
+        case .notConnectedToInternet?: return .ulasilamadi("Telefonda internet yok")
+        default: return .ulasilamadi("Bilgisayar kapalı ya da uykuda")
         }
     }
 }
@@ -79,10 +89,10 @@ final class Sunucu {
 
     func veri(_ r: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let d: Data, y: URLResponse
-        do { (d, y) = try await akis.data(for: r) } catch { throw SunucuHatasi.ulasilamadi }
-        guard let h = y as? HTTPURLResponse else { throw SunucuHatasi.ulasilamadi }
+        do { (d, y) = try await akis.data(for: r) } catch { throw SunucuHatasi.baglantiYok(error) }
+        guard let h = y as? HTTPURLResponse else { throw SunucuHatasi.baglantiYok() }
         if h.statusCode == 401 { throw SunucuHatasi.pinGerekli }
-        if [502, 503, 504].contains(h.statusCode) { throw SunucuHatasi.ulasilamadi } // program yeniden açılıyor: geçici
+        if [502, 503, 504].contains(h.statusCode) { throw SunucuHatasi.baglantiYok(kod: h.statusCode) } // program kapalı ya da yeniden açılıyor
         guard (200..<300).contains(h.statusCode) else {
             throw SunucuHatasi.mesaj(String(data: d, encoding: .utf8).flatMap { $0.isEmpty ? nil : $0 } ?? "Hata \(h.statusCode)")
         }

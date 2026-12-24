@@ -783,6 +783,7 @@ class Isleyici(BaseHTTPRequestHandler):
                 return self._giris()
             if not self.server.depo.oturum_gecerli(self._cerez()):
                 raise Hata(401, "PIN gerekli")
+            uyanik()  # telefonda gezinirken (müşteriyle konuşurken) bilgisayar uyuyup sonraki dokunuş boşa gitmesin
             yol = {("GET", "/api/liste"): self._liste, ("GET", "/api/indir"): self._indir,
                    ("GET", "/api/agac"): self._agac, ("GET", "/api/onizleme"): self._onizleme,
                    ("PUT", "/api/yukle"): self._yukle, ("DELETE", "/api/yukle"): self._parca_sil,

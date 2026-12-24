@@ -480,6 +480,14 @@ class Aktarma(Temel):
             self.istek("GET", "/api/indir?yol=" + quote(os.path.join(self.kok, "ş.txt")), cerez=c)
         self.assertGreaterEqual(u.call_count, 2)
 
+    def test_gezinirken_bilgisayar_uyumaz(self):
+        c = self.giris()
+        with mock.patch.object(aktar, "uyanik") as u:
+            self.istek("GET", "/api/liste", cerez=c)
+            self.assertEqual(u.call_count, 1)
+            self.istek("GET", "/api/liste")  # PIN'siz istek bilgisayarı uyanık tutmaz
+            self.assertEqual(u.call_count, 1)
+
     def test_agac(self):
         c = self.giris()
         v = json.loads(self.istek("GET", "/api/agac?yol=" + quote(self.kok), cerez=c)[2])

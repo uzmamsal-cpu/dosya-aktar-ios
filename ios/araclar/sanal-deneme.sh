@@ -62,6 +62,16 @@ sureli 1080 xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -
 [ "${PIPESTATUS[0]}" -ne 0 ] && SONUC=1
 xcrun xcresulttool export attachments --path deneme/onizleme.xcresult --output-path deneme/ekran || true
 
+# Bilgisayardan gelen dosya + ilk ekran: fiyat.pdf sağ tık → Gönder → Telefon gibi listeye konur, uygulama açılınca iner
+cp /tmp/dosya-aktar-deneme/belge.pdf /tmp/dosya-aktar-deneme/fiyat.pdf
+python3 -c 'import aktar; print("eklenmeyen:", aktar.telefona_ekle(["/tmp/dosya-aktar-deneme/fiyat.pdf"]))'
+sureli 420 xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
+  -derivedDataPath build/sim -only-testing:DosyaAktarUITests/GelenTesti -resultBundlePath deneme/gelen.xcresult \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 \
+  2>&1 | tee deneme/gelen.txt | grep --line-buffered -E "error:|Test Case|Executed"
+[ "${PIPESTATUS[0]}" -ne 0 ] && SONUC=1
+xcrun xcresulttool export attachments --path deneme/gelen.xcresult --output-path deneme/ekran-gelen || true
+
 # Ekran görüntüleri (testten kalan uygulama sanal iPhone'da kurulu)
 APP=com.dosyaaktar.app
 SIMCTL_CHILD_DOSYA_AKTAR_CIKIS=1 xcrun simctl launch "$CIHAZ" $APP; sleep 6

@@ -25,6 +25,7 @@ Tailscale üzerinden çalışır; mobil veride de olur (bilgisayar açıkken).
 - **Bilgisayardan telefona:** dosyaya sağ tık → Gönder → Telefon (Dosya Aktar). Telefonda uygulama açılınca kendiliğinden iner.
 - **Bakarken paylaş:** PDF, Word, DWG, zip, fotoğraf… dokununca açılır, altta Paylaş → telefona almadan WhatsApp'a, Mail'e gönderilir.
 - Tek dosya gelince alttaki çubuk "teklif.pdf geldi" der; dokununca dosya açılır (sağdaki ok bütün liste). Birkaç dosya gelince "3 dosya geldi" der.
+- Bilgisayara bağlanamazsa hangisinin kapalı olduğunu söyler: "Telefonda Tailscale kapalı", "Bilgisayar kapalı ya da uykuda" ya da "Bilgisayardaki Dosya Aktar kapalı".
 - **Alınanı paylaş:** Aktarımlar'da Dosyalar'a inen satıra dokun → bak, Paylaş ile WhatsApp'a, Mail'e gönder.
 - **Başka uygulamadan:** WhatsApp, Mail… → Paylaş → Dosya Aktar → bilgisayarda Masaüstü › Telefondan.
 - Her dosya SHA-256 ile birebir karşılaştırılır; tutmayan kaydedilmez, yeniden gönderilir.
