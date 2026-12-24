@@ -682,9 +682,9 @@ final class Aktarim: NSObject, ObservableObject {
                     self.guncelle(h.kimlik) { $0.gorev = h }
                     if self.durdurulan.remove(h.kimlik) != nil { self.bitir(h, hata: "Durduruldu") }
                     else { self.sira.append(h); self.siradakiler() }
-                case .failure:
+                case .failure(let e):
                     let durdu = self.durdurulan.remove(g.kimlik) != nil
-                    self.bitir(g, hata: durdu ? "Durduruldu" : "Fotoğraflar'dan alınamadı")
+                    self.bitir(g, hata: durdu ? "Durduruldu" : Self.yerHatasi(e as NSError) ? "Telefonda yer kalmadı" : "Fotoğraflar'dan alınamadı")
                 }
                 arka.bitir()
                 self.hazirla()

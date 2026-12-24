@@ -139,10 +139,18 @@ enum Fotograf {
                 }
                 let istek = PHAssetResourceManager.default().requestData(for: kaynak, options: ayar, dataReceivedHandler: { veri in
                     guard d.hata == nil else { return }
-                    do { try yaz.write(contentsOf: veri); d.ozet.update(data: veri) } catch { d.hata = error }
+                    do { try yaz.write(contentsOf: veri); d.ozet.update(data: veri) } catch {
+                        d.hata = error // telefon doldu: iCloud'dan inen videonun kalanı boşuna beklenmesin
+                        kilit.lock()
+                        let s = suren
+                        kilit.unlock()
+                        if let s, s.sahip == ObjectIdentifier(d) { PHAssetResourceManager.default().cancelDataRequest(s.istek) }
+                        try? yaz.close()
+                        bitir(error) // iptal haberi gelmese de beklenmez; asıl neden (yer yok) söylenir
+                    }
                 }, completionHandler: { e in
                     try? yaz.close()
-                    bitir(e ?? d.hata)
+                    bitir(d.hata ?? e) // yazma hatası (telefon dolu) iptal haberinden önce gelir
                 })
                 kilit.lock()
                 if !d.bitti { suren = (ObjectIdentifier(d), istek, bitir) }
