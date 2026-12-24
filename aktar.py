@@ -116,11 +116,11 @@ class Depo:
     def _yaz(self):
         os.makedirs(os.path.dirname(self.yol), exist_ok=True)
         gecici = f"{self.yol}.{os.getpid()}.tmp"  # PIN penceresi ayrı süreçte yazar: geçici dosyalar karışmasın
-        with open(gecici, "w", encoding="utf-8") as f:
-            json.dump(self.d, f)
-            f.flush()
-            os.fsync(f.fileno())  # elektrik kesilirse yarım dosya kalmasın
-        try:
+        try:  # disk dolarsa yarım geçici dosya veri klasöründe birikmesin
+            with open(gecici, "w", encoding="utf-8") as f:
+                json.dump(self.d, f)
+                f.flush()
+                os.fsync(f.fileno())  # elektrik kesilirse yarım dosya kalmasın
             _inatla(lambda: os.replace(gecici, self.yol))
         except OSError:
             _sil(gecici)
@@ -152,8 +152,12 @@ class Depo:
             self._tazele()
             o = {k: v for k, v in self.d.get("oturumlar", {}).items() if v > simdi}
             o[_h(jeton)] = simdi + OTURUM_SN
-            self.d["oturumlar"] = o
-            self._yaz()
+            eski, self.d["oturumlar"] = self.d.get("oturumlar", {}), o
+            try:
+                self._yaz()
+            except OSError:  # telefona verilemeyen oturum bellekte geçerli kalmasın
+                self.d["oturumlar"] = eski
+                raise
         return jeton
 
     def oturum_gecerli(self, jeton):
@@ -197,13 +201,16 @@ def dosya_ozeti(yol, st):
         with _ozet_kilidi:
             if anahtar in _ozetler:
                 return _ozetler[anahtar]
-        with open(yol, "rb") as f:
-            ozet = hashlib.file_digest(f, "sha256").hexdigest()
-        with _ozet_kilidi:
-            if len(_ozetler) > 5000:
-                _ozetler.clear()
-            _ozetler[anahtar] = ozet
-            _hesaplanan.pop(anahtar, None)
+        try:
+            with open(yol, "rb") as f:
+                ozet = hashlib.file_digest(f, "sha256").hexdigest()
+            with _ozet_kilidi:
+                if len(_ozetler) > 5000:
+                    _ozetler.clear()
+                _ozetler[anahtar] = ozet
+        finally:  # kilitli dosyada da (okuma hatası) kayıt kalmasın
+            with _ozet_kilidi:
+                _hesaplanan.pop(anahtar, None)
     return ozet
 
 
@@ -407,9 +414,9 @@ def telefona_yaz(yollar):
     os.makedirs(VERI, exist_ok=True)
     yol = _telefona_yolu()
     gecici = f"{yol}.{os.getpid()}.tmp"
-    with open(gecici, "w", encoding="utf-8") as f:
-        json.dump(yollar, f, ensure_ascii=False)
     try:
+        with open(gecici, "w", encoding="utf-8") as f:
+            json.dump(yollar, f, ensure_ascii=False)
         _inatla(lambda: os.replace(gecici, yol))
     except OSError:
         _sil(gecici)
@@ -552,7 +559,10 @@ def ayni_dosya(klasor, ad, boyut, sha):
 
 
 def bos_yer(klasor):
-    return shutil.disk_usage(klasor).free - (64 << 20)  # disk ağzına kadar dolmasın
+    try:
+        return shutil.disk_usage(klasor).free - (64 << 20)  # disk ağzına kadar dolmasın
+    except OSError as e:  # USB bellek çekildi: telefon cevapsız kalıp boşuna denemesin
+        raise dosya_hatasi(e)
 
 
 def dosya_hatasi(e):
@@ -640,6 +650,16 @@ class _BOYUT(ctypes.Structure):
 
 _gdiplus, _gdiplus_kilidi = None, threading.Lock()
 _onizleme_sirasi = threading.BoundedSemaphore(4)  # hızlı kaydırmada bilgisayar onlarca video birden çözmesin
+ONIZLEME_BEKLE, ONIZLEME_TAKILMA_SINIRI = 30, 10
+_onizleme_takilma = [0]
+
+
+def _onizleme_takildi():
+    """Sıra üst üste doluysa dört küçük resim çağrısı takılmış (bozuk eklenti): bekçi sunucuyu yeniden açsın."""
+    _onizleme_takilma[0] += 1
+    if _onizleme_takilma[0] >= ONIZLEME_TAKILMA_SINIRI and "--cocuk" in sys.argv:
+        _hata_yaz("Küçük resimler takıldı, sunucu yeniden açılıyor")
+        os._exit(1)
 
 
 def _guid(s):
@@ -702,6 +722,7 @@ def onizleme(yol, boyut):
 
 class Sunucu(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 128  # kaydırırken onlarca küçük resim birden istenir: 5'lik sıra bağlantı reddediyordu
     allow_reuse_address = False  # Windows'ta açıkken ikinci kopya aynı kapıyı alamasın
 
     def __init__(self, adres, depo, sahip=sahip_bul):
@@ -721,9 +742,12 @@ class Sunucu(ThreadingHTTPServer):
         """İsteğin Host'u olabilecek adlar: bu PC'nin Tailscale adı ve kendisi."""
         if self._adlar is None:
             try:
-                self._adlar = {"127.0.0.1", "localhost", tailscale_durum()["Self"]["DNSName"].lower().rstrip(".")}
+                ad = tailscale_durum()["Self"]["DNSName"].lower().rstrip(".")
             except Exception:
+                ad = ""
+            if not ad:  # Tailscale daha açılıyor: ad gelene kadar saklanmaz (yoksa program kapanana dek 403)
                 return {"127.0.0.1", "localhost"}
+            self._adlar = {"127.0.0.1", "localhost", ad}
         return self._adlar
 
 
@@ -832,7 +856,10 @@ class Isleyici(BaseHTTPRequestHandler):
             return True
 
     def _govde_json(self, sinir=1 << 20):
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
         if n <= 0 or n > sinir:
             raise Hata(400, "Geçersiz istek")
         try:
@@ -845,14 +872,14 @@ class Isleyici(BaseHTTPRequestHandler):
         s = self.server
         pin = str(self._govde_json(4096).get("pin", ""))
         with s.kilit:
-            if time.time() < s.kilit_bitis:
+            if time.monotonic() < s.kilit_bitis:  # saat ileri/geri alınsa da 15 dk
                 raise Hata(429, "Çok fazla yanlış deneme. 15 dakika sonra deneyin.")
             if not s.depo.pin_var():
                 raise Hata(409, "PIN belirlenmemiş. Bilgisayarda “Dosya Aktar PIN” kısayolunu açın.")
             if not s.depo.pin_dogru(pin):
                 s.hatalar += 1
                 if s.hatalar >= DENEME_HAKKI:
-                    s.hatalar, s.kilit_bitis = 0, time.time() + KILIT_SN
+                    s.hatalar, s.kilit_bitis = 0, time.monotonic() + KILIT_SN
                 raise Hata(403, "PIN yanlış")
             s.hatalar = 0
         try:
@@ -871,7 +898,7 @@ class Isleyici(BaseHTTPRequestHandler):
             raise Hata(404, "Klasör bulunamadı")
         try:
             ogeler = listele(klasor)
-        except PermissionError:
+        except OSError:  # izin yok, bu arada silindi, çevrimdışı OneDrive…: cevapsız kalmasın
             raise Hata(403, "Bu klasör açılamıyor")
         ust = os.path.dirname(klasor)
         self._json({"yol": klasor, "ust": "" if ust == klasor else ust,
@@ -926,8 +953,10 @@ class Isleyici(BaseHTTPRequestHandler):
         except ValueError:
             raise Hata(400, "Geçersiz boyut")
         # takılan bir küçük resim eklentisi sırayı tutarsa istekler sonsuza dek birikmesin
-        if not _onizleme_sirasi.acquire(timeout=30):
+        if not _onizleme_sirasi.acquire(timeout=ONIZLEME_BEKLE):
+            _onizleme_takildi()
             raise Hata(503, "Önizleme sırası dolu")  # telefon bunu geçici sayar, sonra yine dener
+        _onizleme_takilma[0] = 0
         try:
             if self._istemci_gitti():  # sırayı beklerken telefon vazgeçti (kaydırıp geçti): boşuna çözülmesin
                 raise ConnectionError("istemci gitti")
@@ -946,7 +975,7 @@ class Isleyici(BaseHTTPRequestHandler):
             raise Hata(404, "Dosya bulunamadı")
         try:
             f = open(yol, "rb")
-        except PermissionError:
+        except OSError:  # kilitli, çevrimdışı OneDrive dosyası, uygulama kısayolu…: cevapsız kalmasın
             raise Hata(403, "Dosya açılamıyor (başka programda açık olabilir)")
         with f:
             st = os.fstat(f.fileno())

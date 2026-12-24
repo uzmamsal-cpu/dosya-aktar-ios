@@ -912,6 +912,61 @@ class Liste(Temel):
         self.assertEqual(cagri[0], 4)
 
 
+class Dayaniklilik(Temel):
+    """Fable 21: aylarca açık kalan bilgisayarda cevapsız kalan / biriken durumlar."""
+
+    def test_okuma_hatasi_cevaplanir(self):
+        c = self.giris()
+        with mock.patch.object(aktar, "listele", side_effect=FileNotFoundError(2, "silindi")):
+            self.assertEqual(self.istek("GET", "/api/liste?yol=" + quote(self.kok), cerez=c)[0], 403)
+        with mock.patch.object(aktar, "open", create=True, side_effect=OSError(22, "çevrimdışı OneDrive")):
+            self.assertEqual(self.istek("GET", "/api/indir?yol=" + quote(os.path.join(self.kok, "ş.txt")), cerez=c)[0], 403)
+
+    def test_bozuk_uzunluk_400(self):
+        self.assertEqual(self.istek("POST", "/api/giris", b"{}", basliklar={"Content-Length": "abc"})[0], 400)
+
+    def test_tailscale_adi_bossa_saklanmaz(self):
+        s = aktar.Sunucu.__new__(aktar.Sunucu)
+        s._adlar = None
+        with mock.patch.object(aktar, "tailscale_durum", return_value={"Self": {"DNSName": ""}}):
+            self.assertEqual(s.adlar(), {"127.0.0.1", "localhost"})
+        with mock.patch.object(aktar, "tailscale_durum", return_value={"Self": {"DNSName": "pc.ornek.test."}}):
+            self.assertIn("pc.ornek.test", s.adlar())
+        self.assertIn("pc.ornek.test", s._adlar)
+
+    def test_disk_dolunca_gecici_ve_oturum_kalmaz(self):
+        veri = os.path.dirname(self.depo.yol)
+        once = dict(self.depo.d.get("oturumlar", {}))
+        with mock.patch.object(aktar.json, "dump", side_effect=OSError(28, "dolu")):
+            with self.assertRaises(OSError):
+                self.depo.oturum_ac()
+            with self.assertRaises(OSError):
+                aktar.telefona_yaz([])
+        self.assertEqual(self.depo.d.get("oturumlar", {}), once)
+        self.assertEqual([a for a in os.listdir(veri) if a.endswith(".tmp")], [])
+
+    def test_kilitli_dosya_ozet_kaydi_birikmez(self):
+        yol = os.path.join(self.kok, "ş.txt")
+        st = os.stat(yol)
+        with mock.patch.object(aktar, "open", create=True, side_effect=PermissionError(13, "kilitli")):
+            with self.assertRaises(OSError):
+                aktar.dosya_ozeti(yol, st)
+        self.assertNotIn((yol, st.st_size, st.st_mtime_ns), aktar._hesaplanan)
+
+    def test_takilan_kucuk_resimler_sunucuyu_yeniden_actirir(self):
+        c, yol = self.giris(), os.path.join(self.kok, "t.jpg")
+        open(yol, "wb").close()
+        dolu = threading.BoundedSemaphore(1)
+        dolu.acquire()  # dört yer de takılı
+        with mock.patch.object(aktar, "_onizleme_sirasi", dolu), mock.patch.object(aktar, "ONIZLEME_BEKLE", 0.01), \
+                mock.patch.object(aktar, "_onizleme_takilma", [aktar.ONIZLEME_TAKILMA_SINIRI - 2]), \
+                mock.patch.object(aktar.sys, "argv", ["aktar.py", "--cocuk"]), mock.patch.object(aktar.os, "_exit") as cik:
+            self.assertEqual(self.istek("GET", "/api/onizleme?yol=" + quote(yol), cerez=c)[0], 503)
+            cik.assert_not_called()  # bir kez dolu: bekler
+            self.assertEqual(self.istek("GET", "/api/onizleme?yol=" + quote(yol), cerez=c)[0], 503)
+            cik.assert_called_once_with(1)
+
+
 class Bekci(unittest.TestCase):
     def test_coken_sunucu_yeniden_acilir_kopya_varsa_cikar(self):
         with tempfile.TemporaryDirectory() as t, socket.create_server(("127.0.0.1", 0)) as dinleyen:
