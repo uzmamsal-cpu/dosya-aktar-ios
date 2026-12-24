@@ -10,6 +10,8 @@ for k in sorted((k for k in d if ".iOS-" in k), key=lambda k: [int(x) for x in k
     tel = [x for x in d[k] if x["name"].startswith("iPhone")]
     if tel: print(tel[0]["udid"]); break')
 echo "Sanal iPhone: $CIHAZ"
+# Takılan xcodebuild (bulut aksaklığı, deneme hiç başlamıyor) bütün saati yemesin: süre dolunca kapatılır
+sureli() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 xcrun simctl boot "$CIHAZ"; xcrun simctl bootstatus "$CIHAZ" -b
 
 AD=bilgisayar.deneme.test
@@ -36,23 +38,24 @@ xcrun simctl privacy "$CIHAZ" grant photos-add com.dosyaaktar.app
 # Yeni iOS'ta Fotoğraflar okuma izni simctl ile verilemiyor: arayüz denemesi izin penceresinde "Tam Erişim"e basar
 # Bazen sınayıcı hiç açılmıyor (bulut aksaklığı): izin verilmeden fotoğraf testleri kırmızı olmasın, bir kez daha denenir
 for KAC in 1 2; do
-  xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
+  sureli 420 xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
     -derivedDataPath build/sim -only-testing:DosyaAktarUITests/IzinTesti -resultBundlePath deneme/izin$KAC.xcresult \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
     2>&1 | tee deneme/izin.txt | grep --line-buffered -E "error:|Test Case|Executed"
   grep -q "testFotograflarIzni\]' passed" deneme/izin.txt && break
-  echo "İzin denemesi olmadı ($KAC), yeniden"
+  echo "İzin denemesi olmadı ($KAC), sanal iPhone yeniden açılıp bir daha"
+  xcrun simctl shutdown "$CIHAZ"; xcrun simctl boot "$CIHAZ"; xcrun simctl bootstatus "$CIHAZ" -b
 done
 
 # Takılan deneme en fazla 5 dk sürer (izin penceresi vb. yüzünden 45 dk beklenmesin)
-xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
+sureli 900 xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
   -derivedDataPath build/sim -only-testing:DosyaAktarTests -resultBundlePath deneme/testler.xcresult \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 \
   2>&1 | tee deneme/testler.txt | grep --line-buffered -E "error:|Test Case|Executed|FOTOGRAF_DENEMESI|failed"
 SONUC=${PIPESTATUS[0]}
 
 # Küçük resimler ve önizleme ekranı (testlerin bıraktığı fotoğraflarla)
-xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
+sureli 1080 xcodebuild test-without-building -project ios/DosyaAktar.xcodeproj -scheme DosyaAktar -destination "id=$CIHAZ" \
   -derivedDataPath build/sim -only-testing:DosyaAktarUITests/OnizlemeTesti -resultBundlePath deneme/onizleme.xcresult \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 720 -maximum-test-execution-time-allowance 720 \
   2>&1 | tee deneme/onizleme.txt | grep --line-buffered -E "error:|Test Case|Executed"
