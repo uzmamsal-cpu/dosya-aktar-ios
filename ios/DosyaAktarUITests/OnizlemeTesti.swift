@@ -91,6 +91,18 @@ final class OnizlemeTesti: XCTestCase {
         XCTAssertTrue(app.staticTexts["Klasör"].waitForExistence(timeout: 20), "arama sonucu gelmedi")
         sleep(1)
         ekran(app, "13-arama")
+        // Fotoğrafa bakarken Paylaş: asıl fotoğraf iner, iOS paylaşım sayfası açılır
+        yenidenAc(app, klasor: true)
+        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 30))
+        sleep(2)
+        satiraDokun(app, app.staticTexts["resim.png"])
+        let paylas = app.buttons["Paylaş"]
+        XCTAssertTrue(paylas.waitForExistence(timeout: 15), "fotoğrafta Paylaş yok")
+        paylas.tap()
+        _ = app.otherElements["ActivityListView"].waitForExistence(timeout: 20) // iOS'un kendi sayfası: adı sürüme göre değişebilir
+        sleep(2)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "yeniden deneyin")).firstMatch.exists, "fotoğraf inmedi")
+        ekran(app, "14-foto-paylas")
     }
 
     /// Satırı üstteki başlığın ve alttaki düğmenin arasına getirip dokunur
@@ -99,7 +111,7 @@ final class OnizlemeTesti: XCTestCase {
         let liste = app.collectionViews.firstMatch
         for _ in 0..<8 where !satir.exists { liste.swipeUp(velocity: .slow); sleep(1) }
         for _ in 0..<16 where !satir.exists { liste.swipeDown(velocity: .slow); sleep(1) } // satır yukarıda kalmış olabilir
-        XCTAssertTrue(satir.exists, "satır listede yok")
+        guard satir.exists else { return XCTFail("satır listede yok") }
         let ust = app.navigationBars.firstMatch.frame.maxY + 8
         let gonder = app.buttons["Telefondan gönder"]
         let alt = (gonder.exists ? gonder.frame.minY : app.frame.maxY) - 8

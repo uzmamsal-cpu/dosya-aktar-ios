@@ -816,4 +816,19 @@ final class AktarimTestleri: XCTestCase {
         XCTAssertEqual(bekleyen.map(\.ad), [], "alınan bilgisayarın listesinden düşmedi")
     }
 
+    /// "Gönder → Telefon" dosyaları tek tek sıraya girer: alt çubuk hepsini bir parti sayar ("3 dosya geldi").
+    func testPartiBirikir() async {
+        let a = Aktarim(ayar: .default)
+        let g = { (ad: String) in Gorev(tur: .al, ad: ad, kaynak: "C:\\deneme\\" + ad, klasor: "", fotograflara: false) }
+        let (iki, bir) = await MainActor.run { () -> (Int, Int) in
+            a.satirlariEkle([g("a.pdf")])
+            a.satirlariEkle([g("b.pdf")], partiyeEkle: true)
+            let iki = a.sonParti.count
+            a.satirlariEkle([g("c.pdf")]) // yeni iş: yeni parti
+            return (iki, a.sonParti.count)
+        }
+        XCTAssertEqual(iki, 2)
+        XCTAssertEqual(bir, 1)
+    }
+
 }

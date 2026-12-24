@@ -193,12 +193,13 @@ final class Aktarim: NSObject, ObservableObject {
 
     // MARK: - Liste ve geçmiş
 
-    func satirlariEkle(_ gorevler: [Gorev], yazi: String = "Sırada") {
+    /// partiyeEkle: "Gönder → Telefon" dosyaları tek tek gelir; alt çubuk hepsini bir parti saysın.
+    func satirlariEkle(_ gorevler: [Gorev], yazi: String = "Sırada", partiyeEkle: Bool = false) {
         bildirimIzni()
         let yeni = gorevler.filter { dizin[$0.kimlik] == nil }.map { Satir(gorev: $0, ad: $0.ad, yazi: yazi) }
         guard !yeni.isEmpty else { return }
         hareket()
-        sonParti = Set(yeni.map(\.id)) // tek dosya geldiyse alt çubuk adını söyler, dokununca açar
+        if partiyeEkle { sonParti.formUnion(yeni.map(\.id)) } else { sonParti = Set(yeni.map(\.id)) } // tek dosya geldiyse alt çubuk adını söyler
         satirlar.insert(contentsOf: yeni.reversed(), at: 0)
         dizinKur()
         kayitPlanla()
@@ -261,10 +262,12 @@ final class Aktarim: NSObject, ObservableObject {
         UserDefaults.standard.set(Array(silinecek), forKey: Self.silinecekAnahtari)
         guard let gelen = try? await Sunucu.shared.bekleyen(), !gelen.isEmpty else { return }
         var hatalar: [String] = []
+        var partiyeEkle = false
         for o in gelen where !silinecek.contains(o.yol) { // tek tek: biri alınamazsa ötekiler yine iner
             let k = await MainActor.run { kusak }
             do {
-                _ = try await al([o], fotograflara: true)
+                _ = try await al([o], fotograflara: true, partiyeEkle: partiyeEkle)
+                partiyeEkle = true
                 guard await MainActor.run(body: { kusak }) == k else { return } // Durdur: listede kalır, sonra iner
             } catch SunucuHatasi.pinGerekli {
                 await MainActor.run { pinGerekli = true }
@@ -404,6 +407,7 @@ final class Aktarim: NSObject, ObservableObject {
 
     /// Olmayanları baştan değil, kaldıkları yerden yeniden başlatır.
     func yenidenDene() {
+        sonParti = Set(satirlar.filter(\.hatali).map(\.id)) // alt çubuk yeni gelenin değil, denenenlerin adını söylesin
         for s in satirlar where s.hatali { surdur(s.gorev) }
     }
 
@@ -563,9 +567,9 @@ final class Aktarim: NSObject, ObservableObject {
     /// Bilgisayardan telefona. Klasörler dosya dosya, klasör yapısı korunarak iner.
     /// Döner: klasörlerde okunamadığı için alınamayan öğe sayısı (kullanıcıya söylenir).
     @discardableResult
-    func al(_ ogeler: [Oge], fotograflara: Bool) async throws -> Int {
+    func al(_ ogeler: [Oge], fotograflara: Bool, partiyeEkle: Bool = false) async throws -> Int {
         let a = try await alinacaklar(ogeler, fotograflara: fotograflara)
-        await kuyrugaAl(a)
+        await kuyrugaAl(a, partiyeEkle: partiyeEkle)
         return a.atlanan
     }
 
@@ -598,10 +602,10 @@ final class Aktarim: NSObject, ObservableObject {
         return a
     }
 
-    func kuyrugaAl(_ a: Alinacak) async {
+    func kuyrugaAl(_ a: Alinacak, partiyeEkle: Bool = false) async {
         await MainActor.run {
             guard a.kusak == nil || kusak == a.kusak else { return } // klasör listelenirken Durdur'a basıldı
-            satirlariEkle(a.gorevler)
+            satirlariEkle(a.gorevler, partiyeEkle: partiyeEkle)
             sira.append(contentsOf: a.gorevler.reversed())
             siradakiler()
             if a.atlanan > 0 { uyari = "\(a.atlanan) öğe alınamadı (kısayol, uzun yol ya da izin yok)" }

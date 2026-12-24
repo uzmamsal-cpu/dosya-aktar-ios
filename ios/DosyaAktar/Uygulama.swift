@@ -15,6 +15,8 @@ final class Temsilci: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         _ = Aktarim.shared // arka planda süren aktarımlara yeniden bağlan
+        // son bakılan belge (müşteri teklifi olabilir) telefonda kalmasın
+        try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("Bakilan"))
         return true
     }
 

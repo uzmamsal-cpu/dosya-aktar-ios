@@ -416,8 +416,8 @@ struct KlasorEkrani: View {
         if o.yol == Self.sonYol { return "Son 7 günde kaydedilenler" }
         if son || bulunan != nil, let t = o.tarih { // hangi klasörde, ne zaman (saatiyle): "dün kaydettiğim teklif"
             let klasor = o.yol.split(whereSeparator: { $0 == "\\" || $0 == "/" }).dropLast().last.map { Self.turkce[String($0)] ?? String($0) }
-            let d = Date(timeIntervalSince1970: t) // bu yıl: gün ay saat; eski: gün ay yıl
-            let zaman = Calendar.current.isDate(d, equalTo: .now, toGranularity: .year)
+            let d = Date(timeIntervalSince1970: t) // son yarım yıl: gün ay saat (yılbaşında da); eski: gün ay yıl
+            let zaman = d > Date.now.addingTimeInterval(-180 * 86400)
                 ? d.formatted(.dateTime.day().month(.abbreviated).hour().minute()) : d.formatted(.dateTime.day().month(.abbreviated).year())
             let boyut = o.klasor ? nil : boyutYazi(o.boyut ?? 0)
             return [klasor, boyut, zaman].compactMap { $0 }.joined(separator: " · ")
@@ -455,11 +455,15 @@ struct AktarimCubugu: View {
         let hatali = a.satirlar.filter(\.hatali).count
         let parti = a.satirlar.filter { a.sonParti.contains($0.id) }
         // son iş tek dosyaydı ve Dosyalar'a indi: çubuk adını söyler, dokununca o dosya açılır
-        let tek = suren.isEmpty && hatali == 0 && a.uyari == nil && parti.count == 1
+        let tamam = suren.isEmpty && hatali == 0 && a.uyari == nil
+        let tek = tamam && parti.count == 1
             ? parti.first.flatMap { s in Aktarim.telefondakiYer(s).map { (ad: s.ad, url: $0) } } : nil
+        let gelen = tamam && parti.count > 1 && parti.allSatisfy { $0.tur == .al } ? parti.count : nil // "3 dosya geldi"
         if !a.satirlar.isEmpty {
             HStack(spacing: 0) {
-                Button { if let tek { acilan = tek.url } else { acik = true } } label: {
+                Button { // dosya bu arada Dosyalar'dan silinmiş olabilir: o zaman liste açılır
+                    if let tek, FileManager.default.fileExists(atPath: tek.url.path) { acilan = tek.url } else { acik = true }
+                } label: {
                     HStack(spacing: 10) {
                         let eksik = hatali > 0 || a.uyari != nil // uyarı penceresi kapatılana kadar "hepsi" denmez
                         Image(systemName: !suren.isEmpty ? "arrow.up.arrow.down.circle"
@@ -467,7 +471,7 @@ struct AktarimCubugu: View {
                             .foregroundStyle(!suren.isEmpty ? Color.blue : eksik ? Color.orange : Color.green)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(!suren.isEmpty ? "\(suren.count) aktarım sürüyor" + (hatali > 0 ? " · \(hatali) olmadı" : "")
-                                 : hatali > 0 ? "\(hatali) aktarım olmadı" : a.uyari ?? tek.map { "\($0.ad) geldi" } ?? "Hepsi birebir doğrulandı")
+                                 : hatali > 0 ? "\(hatali) aktarım olmadı" : a.uyari ?? tek.map { "\($0.ad) geldi" } ?? gelen.map { "\($0) dosya geldi" } ?? "Hepsi birebir doğrulandı")
                                 .lineLimit(1).truncationMode(.middle)
                             if !suren.isEmpty, let alt = a.sicak ? "Telefon ısındı, yavaşlatıldı" : a.hizYazisi {
                                 Text(alt).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -637,6 +641,9 @@ struct Onizleme: View {
     let ogeler: [Oge]
     let al: (Oge) -> Void
     @State private var suan: String
+    @State private var hazirlanan: String? // paylaşmak için inen fotoğrafın kimliği
+    @State private var paylasmaHatasi: String?
+    @State private var paylasma: Task<Void, Never>?
     @Environment(\.dismiss) private var kapat
 
     init(ogeler: [Oge], ilk: Oge, al: @escaping (Oge) -> Void) {
@@ -654,18 +661,54 @@ struct Onizleme: View {
                     ForEach(ogeler) { o in OnizlemeResmi(oge: o, gorunen: o.id == suan).tag(o.id) }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                if let oge, videoMu(oge.ad) { Text("Videoyu izlemek için telefona alın").font(.caption).foregroundStyle(.secondary) }
-                Button { if let oge { al(oge) }; kapat() } label: {
-                    Label("Telefona al", systemImage: "arrow.down").font(.headline).frame(maxWidth: .infinity).padding(8)
+                if let paylasmaHatasi { Text(paylasmaHatasi).font(.caption).foregroundStyle(.red) }
+                else if let oge, videoMu(oge.ad) { Text("Videoyu izlemek için telefona alın").font(.caption).foregroundStyle(.secondary) }
+                HStack(spacing: 12) {
+                    if let oge, (oge.boyut ?? 0) <= Sunucu.bakmaSiniri { // telefona kaydetmeden WhatsApp'a, Mail'e…
+                        Button { paylas(oge) } label: {
+                            Label(hazirlanan == oge.id ? "İniyor…" : "Paylaş", systemImage: "square.and.arrow.up")
+                                .font(.headline).frame(maxWidth: .infinity).padding(8)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(hazirlanan != nil)
+                    }
+                    Button { if let oge { al(oge) }; kapat() } label: {
+                        Label("Telefona al", systemImage: "arrow.down").font(.headline).frame(maxWidth: .infinity).padding(8)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                .buttonStyle(.borderedProminent)
             }
             .padding()
             .navigationTitle(oge?.ad ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Kapat") { kapat() } } }
+            .onChange(of: suan) { _ in paylasmaHatasi = nil }
+            .onDisappear { paylasma?.cancel() } // kapatılınca paylaşım sayfası boşuna açılmasın
         }
     }
+
+    /// Asıl fotoğraf geçici olarak iner (birebir doğrulanır), iOS paylaşım sayfası açılır.
+    func paylas(_ o: Oge) {
+        hazirlanan = o.id
+        paylasmaHatasi = nil
+        paylasma = Task { @MainActor in
+            do {
+                let url = try await Sunucu.shared.bakmaIcin(o)
+                if !Task.isCancelled { paylasimSayfasi(url) }
+            } catch { if !Task.isCancelled { paylasmaHatasi = error.localizedDescription } }
+            hazirlanan = nil
+        }
+    }
+}
+
+/// iOS paylaşım sayfası, en üstteki ekranın üstünde (ShareLink dosyayı baştan ister; burada dokununca iner).
+@MainActor func paylasimSayfasi(_ url: URL) {
+    let pencere = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    guard var ust = pencere?.rootViewController else { return }
+    while let p = ust.presentedViewController, !p.isBeingDismissed { ust = p }
+    let sayfa = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    sayfa.popoverPresentationController?.sourceView = ust.view
+    ust.present(sayfa, animated: true)
 }
 
 struct OnizlemeResmi: View {
@@ -704,7 +747,8 @@ struct OnizlemeResmi: View {
 /// Telefonda kaydetmeden bakılabilen belgeler (Dosyalar'ın önizlemesiyle açılır).
 func belgeMi(_ o: Oge) -> Bool {
     let u = (o.ad as NSString).pathExtension.lowercased()
-    return (o.boyut ?? 0) <= Sunucu.bakmaSiniri && ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "rtf",
+    let sinir = OfisGorunum.onizlenmeyen.contains(u) ? 25 << 20 : Sunucu.bakmaSiniri // büyük zip boşuna inmesin: dokununca seçilir
+    return (o.boyut ?? 0) <= sinir && ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "rtf",
         "pages", "numbers", "key", "htm", "html", "md", "json", "xml", "log", "dwg", "dxf", "zip", "rar", "7z"].contains(u)
 }
 
@@ -732,13 +776,15 @@ struct BelgeEkrani: View {
                     if let dosya {
                         VStack(spacing: 4) {
                             Bakici(url: dosya)
-                            Text("Yalnız bakılıyor, telefona kaydedilmedi").font(.caption).foregroundStyle(.secondary)
+                            Text(OfisGorunum.onizlenmeyen.contains(dosya.pathExtension.lowercased())
+                                 ? "Önizlemesi yok. Paylaş ile gönderin." : "Yalnız bakılıyor, telefona kaydedilmedi")
+                                .font(.caption).foregroundStyle(.secondary)
                                 .accessibilityIdentifier("belgeAcik")
                         }
                     } else if let hata {
                         Text(hata).foregroundStyle(.red).multilineTextAlignment(.center)
                     } else {
-                        ProgressView("Açılıyor…")
+                        ProgressView(oge.boyut.map { "Açılıyor… \(boyutYazi($0))" } ?? "Açılıyor…") // mobil veride bekleme anlaşılsın
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -809,9 +855,9 @@ struct Bakici: View {
 struct OfisGorunum: View {
     let url: URL
     @State private var acik: URL?
-    static let onizlenen: Set<String> = ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "pages", "numbers", "key"]
+    static let onizlenmeyen: Set<String> = ["dwg", "dxf", "zip", "rar", "7z"] // Apple'ın önizlemesi boş sayfa açardı
     var body: some View {
-        let ofis = Self.onizlenen.contains(url.pathExtension.lowercased()) // DWG, zip: önizleme boş sayfa açardı
+        let ofis = !Self.onizlenmeyen.contains(url.pathExtension.lowercased()) // Word, Excel, fotoğraf, ses, video…
         VStack(spacing: 16) {
             Image(systemName: simge(url.lastPathComponent)).font(.system(size: 64)).foregroundStyle(.secondary)
             if ofis { Button("Belgeyi aç") { acik = url }.buttonStyle(.bordered) }

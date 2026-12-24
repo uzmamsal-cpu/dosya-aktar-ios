@@ -926,7 +926,7 @@ class Isleyici(BaseHTTPRequestHandler):
             raise Hata(400, "Geçersiz boyut")
         # takılan bir küçük resim eklentisi sırayı tutarsa istekler sonsuza dek birikmesin
         if not _onizleme_sirasi.acquire(timeout=30):
-            raise Hata(404, "Önizleme yok")
+            raise Hata(503, "Önizleme sırası dolu")  # telefon bunu geçici sayar, sonra yine dener
         try:
             if self._istemci_gitti():  # sırayı beklerken telefon vazgeçti (kaydırıp geçti): boşuna çözülmesin
                 raise ConnectionError("istemci gitti")
